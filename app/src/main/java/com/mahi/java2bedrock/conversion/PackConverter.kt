@@ -297,7 +297,8 @@ object PackConverter {
             return 0
         }
         val bytes = files[skyPrefix + selectedName] ?: return 0
-        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val bitmapOptions = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }
+        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bitmapOptions)
         if (source == null) {
             warnings += "Could not decode MCPatcher sky image '$selectedName'; cubemap generation was skipped."
             return 0
