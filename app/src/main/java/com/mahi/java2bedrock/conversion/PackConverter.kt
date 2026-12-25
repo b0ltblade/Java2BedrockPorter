@@ -468,29 +468,7 @@ object PackConverter {
         writeCrop("tab_item_search.png", 80, 0, 96, 18, "textures/gui/newgui/creative_search_field.png")
         writeCrop("tab_items.png", 181, 17, 14, 105, "textures/gui/newgui/creative_track.png")
 
-        val tabsBytes = files[prefix + "tabs.png"]
-        if (tabsBytes != null) {
-            val tabs = BitmapFactory.decodeByteArray(tabsBytes, 0, tabsBytes.size)
-            if (tabs == null) {
-                warnings += "Could not decode creative-inventory tabs.png; Bedrock tab fallback textures were retained."
-            } else {
-                if (tabs.width >= 144 && tabs.height >= 64) {
-                    val targetIds = listOf(1, 2, 3, 4, 6, 7)
-                    for ((column, targetId) in targetIds.withIndex()) {
-                        val normal = Bitmap.createBitmap(tabs, column * 24, 0, 24, 32)
-                        bedrock["textures/gui/newgui/creative_tab_$targetId.png"] = encodePng(normal)
-                        normal.recycle()
-                        val selected = Bitmap.createBitmap(tabs, column * 24, 32, 24, 32)
-                        bedrock["textures/gui/newgui/creative_tab_${targetId}_on.png"] = encodePng(selected)
-                        selected.recycle()
-                        count += 2
-                    }
-                } else {
-                    warnings += "Creative-inventory tabs.png is too small for the expected 24 x 32 tab cells."
-                }
-                tabs.recycle()
-            }
-        }
+        // Tab artwork is supplied by the vanilla Bedrock fallback archive until Java atlas coordinates are fully verified.
         return count
     }
 
