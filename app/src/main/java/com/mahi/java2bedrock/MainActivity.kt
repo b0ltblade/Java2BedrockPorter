@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
                                 PackConverter.convert(source, destination, packName)
                             } }
                         }
-                        resultSummary = "${result.convertedTextures} textures · ${result.convertedFonts} font images · ${result.convertedSounds} sounds · ${result.convertedLanguages} language files · ${result.convertedMiscAssets} misc assets · Java format ${result.sourceVersion}"
+                        resultSummary = "${result.convertedTextures} textures · ${result.convertedFonts} font images · ${result.convertedSkyFaces} sky faces · ${result.convertedSounds} sounds · ${result.convertedLanguages} language files · ${result.convertedMiscAssets} misc assets · Java format ${result.sourceVersion}"
                         details = result.warnings
                         status = "Conversion finished. Your .mcpack is ready to import into Minecraft."
                     } catch (e: Exception) {
@@ -139,12 +139,12 @@ class MainActivity : ComponentActivity() {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("CURRENT ENGINE LIMITATIONS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text("Current support: common PNG textures, legacy texture-name fixes (fire, chest, painting and GUI widgets), Java PNG font atlases copied into Bedrock font/, block-destruction textures, MCPatcher colormaps, title panorama images, OGG sounds with basic sound definitions, and Java JSON language files converted to Bedrock .lang. Sky cubemaps, generated Bedrock UI layouts, font-provider definitions, models, blockstates, shaders, OptiFine/CIT and animation metadata are not converted yet.", style = MaterialTheme.typography.bodySmall)
+                            Text("Current support: common PNG textures, legacy texture-name fixes (fire, chest, painting and GUI widgets), Java PNG font atlases copied into Bedrock font/, block-destruction textures, MCPatcher colormaps, title panorama images, OGG sounds with basic sound definitions, and Java JSON language files converted to Bedrock .lang. Additional MCPatcher sky layers and schedules, generated Bedrock UI layouts, font-provider definitions, models, blockstates, shaders, OptiFine/CIT and animation metadata are not converted yet.", style = MaterialTheme.typography.bodySmall)
                             Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Java2Bedrock Porter · Development build 0.2.1", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                    Text("Java2Bedrock Porter · Development build 0.2.2", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
