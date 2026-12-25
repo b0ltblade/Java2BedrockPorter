@@ -326,7 +326,7 @@ object PackConverter {
             Triple("horse.png", "horse.png", 176 to 166),
             Triple("inventory.png", "inventory.png", 176 to 166),
             Triple("shulker_box.png", "shulker_box.png", 176 to 167),
-            Triple("smithing.png", "smithing", 176 to 166),
+            Triple("smithing.png", "smithing.png", 176 to 166),
             Triple("smoker.png", "smoker.png", 176 to 166),
             Triple("villager2.png", "villager.png", 276 to 166),
             Triple("generic_54.png", "large_chest.png", 176 to 222)
@@ -462,12 +462,6 @@ object PackConverter {
 
         // Java 1.8.9's creative inventory panel is 195 x 136 inside a 256 x 256 canvas.
         writeCrop("tab_items.png", 0, 0, 195, 136, "textures/gui/newgui/creative_panel.png")
-        // One complete 18 x 18 slot from the first row of the Java creative grid.
-        writeCrop("tab_items.png", 9, 19, 18, 18, "textures/gui/newgui/creative_slot.png")
-        // Search input field and scrollbar track from their actual Java creative screens.
-        writeCrop("tab_item_search.png", 80, 0, 96, 18, "textures/gui/newgui/creative_search_field.png")
-        writeCrop("tab_items.png", 181, 17, 14, 105, "textures/gui/newgui/creative_track.png")
-
         val tabsBytes = files[prefix + "tabs.png"]
         if (tabsBytes != null) {
             val tabs = BitmapFactory.decodeByteArray(tabsBytes, 0, tabsBytes.size)
