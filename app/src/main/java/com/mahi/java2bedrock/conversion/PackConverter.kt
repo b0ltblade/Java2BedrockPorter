@@ -1,5 +1,8 @@
 package com.mahi.java2bedrock.conversion
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -30,6 +33,7 @@ object PackConverter {
         val convertedLanguages: Int,
         val convertedFonts: Int,
         val convertedMiscAssets: Int,
+        val convertedSkyFaces: Int,
         val skippedFiles: Int,
         val warnings: List<String>
     )
@@ -82,6 +86,7 @@ object PackConverter {
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
         val miscCount = convertMiscAssets(files, root, bedrock, warnings)
+        val skyFaceCount = convertSky(files, root, bedrock, warnings)
         val soundResult = convertSounds(files, root, bedrock, warnings)
         val languageCount = convertLanguages(files, root, bedrock, warnings)
 
@@ -114,6 +119,7 @@ object PackConverter {
             appendLine("Converted language files: $languageCount")
             appendLine("Converted font images: $fontCount")
             appendLine("Converted miscellaneous assets: $miscCount")
+            appendLine("Generated sky cubemap faces: $skyFaceCount")
             appendLine("Skipped/unconverted sound events: ${soundResult.second}")
             appendLine()
             appendLine("Warnings:")
@@ -130,7 +136,7 @@ object PackConverter {
                 out.closeEntry()
             }
         }
-        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, soundResult.second, warnings.toList())
+        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, skyFaceCount, soundResult.second, warnings.toList())
     }
 
     private fun convertTextures(
@@ -267,6 +273,80 @@ object PackConverter {
             warnings += "MCPatcher sky assets were detected. Their .properties timing/blending rules and cubemap projection are not yet converted; sky conversion remains a follow-up within Advanced Assets."
         }
         return copied
+    }
+
+    /**
+     * Converts the classic MCPatcher 3x2 sky cross into Bedrock's six
+     * overworld cubemap faces. Face placement and flips follow Swim Pack
+     * Porter's BuildCubemap algorithm. It intentionally chooses one primary
+     * sky image; timed overlays/blending rules need a separate Bedrock design.
+     */
+    private fun convertSky(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val skyPrefix = "${root}assets/minecraft/mcpatcher/sky/world0/"
+        val candidates = listOf("cloud1.png", "cloud2.png", "starfield03.png", "starfield.png", "skybox.png", "skybox2.png")
+        val selectedName = candidates.firstOrNull { files.containsKey(skyPrefix + it) }
+        if (selectedName == null) {
+            if (files.keys.any { it.startsWith("${root}assets/minecraft/mcpatcher/sky/") }) {
+                warnings += "MCPatcher sky assets were detected, but no recognized primary 3x2 sky image was found."
+            }
+            return 0
+        }
+        val bytes = files[skyPrefix + selectedName] ?: return 0
+        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (source == null) {
+            warnings += "Could not decode MCPatcher sky image '$selectedName'; cubemap generation was skipped."
+            return 0
+        }
+        val faceWidth = source.width / 3
+        val faceHeight = source.height / 2
+        if (faceWidth <= 0 || faceHeight <= 0 || faceWidth != faceHeight ||
+            source.width != faceWidth * 3 || source.height != faceHeight * 2) {
+            source.recycle()
+            warnings += "MCPatcher sky image '$selectedName' is not a supported 3x2 square-face cubemap cross."
+            return 0
+        }
+
+        val x = faceWidth
+        val y = faceHeight
+        val rects = arrayOf(
+            intArrayOf(y * 2, 0, y * 2 + x, y),
+            intArrayOf(0, y, x, y * 2),
+            intArrayOf(x, y, x * 2, y * 2),
+            intArrayOf(y * 2, y, y * 2 + x, y * 2),
+            intArrayOf(x, 0, x * 2, y),
+            intArrayOf(0, 0, x, y)
+        )
+        var written = 0
+        for (i in 0 until 6) {
+            val r = rects[i]
+            var face = Bitmap.createBitmap(source, r[0], r[1], r[2] - r[0], r[3] - r[1])
+            if (i >= 4) {
+                val flip = Matrix().apply { postScale(-1f, -1f) }
+                val flipped = Bitmap.createBitmap(face, 0, 0, face.width, face.height, flip, false)
+                if (flipped !== face) face.recycle()
+                face = flipped
+            }
+            val output = ByteArrayOutputStream()
+            val ok = face.compress(Bitmap.CompressFormat.PNG, 100, output)
+            face.recycle()
+            if (!ok) {
+                source.recycle()
+                warnings += "Could not encode generated sky cubemap face $i."
+                return written
+            }
+            bedrock["textures/environment/overworld_cubemap/cubemap_$i.png"] = output.toByteArray()
+            written++
+        }
+        source.recycle()
+        if (files.keys.any { it.startsWith(skyPrefix) && it.endsWith(".properties", true) }) {
+            warnings += "Generated six cubemap faces from '$selectedName'. Additional MCPatcher sky layers, time schedules, rotation and blend modes are not yet represented in Bedrock."
+        }
+        return written
     }
 
     /**
