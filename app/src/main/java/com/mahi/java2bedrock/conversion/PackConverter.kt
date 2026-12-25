@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, containerFallbackZip: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -87,10 +87,11 @@ object PackConverter {
         val textureCount = convertTextures(files, root, bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
+        val containerFallbackCount = applyContainerFallback(containerFallbackZip, bedrock, warnings)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val uiAssetCount = containerUiCount + portingUiCount + widgetUiCount
+        val uiAssetCount = containerUiCount + containerFallbackCount + portingUiCount + widgetUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -216,6 +217,64 @@ object PackConverter {
             }
         }
         return converted
+    }
+
+    /**
+     * Applies only the dedicated container fallback archive. Existing Java-derived
+     * textures always win; this archive is a fallback, never a replacement.
+     */
+    private fun applyContainerFallback(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        if (archiveBytes == null) return 0
+        val backgrounds = mapOf(
+            "anvil.png" to (176 to 166),
+            "blast_furnace.png" to (176 to 166),
+            "brewing_stand.png" to (176 to 166),
+            "crafting_table.png" to (176 to 166),
+            "dispenser.png" to (176 to 166),
+            "enchanting_table.png" to (176 to 166),
+            "furnace.png" to (176 to 166),
+            "hopper.png" to (176 to 133),
+            "inventory.png" to (176 to 166),
+            "shulker_box.png" to (176 to 167),
+            "smoker.png" to (176 to 166)
+        )
+        var copied = 0
+        ZipInputStream(archiveBytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val path = safePath(entry.name)
+                    if (path != null && path.startsWith("minecraft/textures/gui/container/")) {
+                        val name = path.substringAfterLast('/')
+                        val dimensions = backgrounds[name]
+                        if (dimensions != null) {
+                            val targetName = name
+                            val target = "textures/gui/newgui/$targetName"
+                            if (!bedrock.containsKey(target)) {
+                                val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED)
+                                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                if (bitmap != null) {
+                                    val width = dimensions.first
+                                    val height = dimensions.second
+                                    if (bitmap.width >= width && bitmap.height >= height) {
+                                        val crop = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+                                        bedrock[target] = encodePng(crop)
+                                        crop.recycle()
+                                        copied++
+                                    } else {
+                                        warnings += "Fallback container texture $name was smaller than $width x $height and was skipped."
+                                    }
+                                    bitmap.recycle()
+                                } else warnings += "Fallback container texture $name could not be decoded."
+                            }
+                        }
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        return copied
     }
 
     private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
