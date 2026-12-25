@@ -314,6 +314,12 @@ object PackConverter {
             Triple("blast_furnace.png", "blast_furnace.png", 176 to 166),
             Triple("brewing_stand.png", "brewing_stand.png", 176 to 166),
             Triple("crafting_table.png", "crafting_table.png", 176 to 166),
+            // Java 1.14+ workstation screens use separate 256x256 atlases;
+            // their screen backgrounds occupy the same 176x166 top-left canvas.
+            Triple("cartography_table.png", "cartography_table.png", 176 to 166),
+            Triple("loom.png", "loom.png", 176 to 166),
+            Triple("smithing.png", "smithing.png", 176 to 166),
+            Triple("stonecutter.png", "stonecutter.png", 176 to 166),
             Triple("dispenser.png", "dispenser.png", 176 to 166),
             Triple("enchanting_table.png", "enchanting_table.png", 176 to 166),
             Triple("furnace.png", "furnace.png", 176 to 166),
