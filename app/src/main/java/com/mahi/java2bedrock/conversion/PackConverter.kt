@@ -123,7 +123,7 @@ object PackConverter {
         val packName = requestedName.trim().ifBlank { "Converted Java Pack" }.take(64)
         bedrock["manifest.json"] = createManifest(packName, sourceVersion).toByteArray(Charsets.UTF_8)
         bedrock["conversion_report.txt"] = buildString {
-            appendLine("Java2Bedrock Porter 0.2.0")
+            appendLine("Java2Bedrock Porter 0.2.9")
             appendLine("Source pack format: $sourceVersion")
             appendLine("Converted PNG textures: $textureCount")
             appendLine("Converted OGG sound files: ${soundResult.first}")
