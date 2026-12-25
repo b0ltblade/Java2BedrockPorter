@@ -36,11 +36,12 @@ object PackConverter {
         val convertedSkyFaces: Int,
         val convertedArmorTextures: Int,
         val convertedUiAtlases: Int,
+        val convertedUiAssets: Int,
         val skippedFiles: Int,
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -85,7 +86,11 @@ object PackConverter {
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
+        val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
+        val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
+        val uiAssetCount = containerUiCount + portingUiCount + widgetUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -126,6 +131,7 @@ object PackConverter {
             appendLine("Generated sky cubemap faces: $skyFaceCount")
             appendLine("Converted wearable armor textures: $armorCount")
             appendLine("Generated Bedrock GUI atlas overlays: $guiAtlasCount")
+            appendLine("Copied/extracted Bedrock UI assets and JSON: $uiAssetCount")
             appendLine("Skipped/unconverted sound events: ${soundResult.second}")
             appendLine()
             appendLine("Warnings:")
@@ -142,7 +148,7 @@ object PackConverter {
                 out.closeEntry()
             }
         }
-        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, skyFaceCount, armorCount, guiAtlasCount, soundResult.second, warnings.toList())
+        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, skyFaceCount, armorCount, guiAtlasCount, uiAssetCount, soundResult.second, warnings.toList())
     }
 
     private fun convertTextures(
@@ -212,11 +218,148 @@ object PackConverter {
         return converted
     }
 
+    private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        if (archiveBytes == null) {
+            warnings += "Porting stuff.zip was not bundled; Bedrock UI definitions and support assets were not copied."
+            return 0
+        }
+        var copied = 0
+        var total = 0L
+        ZipInputStream(archiveBytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val path = safePath(entry.name)
+                    if (path != null && path != "gui.png" &&
+                        !path.substringAfterLast('/').equals("Thumbs.db", true) &&
+                        !path.substringAfterLast('/').startsWith("._") &&
+                        !path.startsWith("__MACOSX/")) {
+                        val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
+                        total += bytes.size
+                        if (total > MAX_UNCOMPRESSED) error("Porting stuff.zip exceeds the 256 MB extraction safety limit.")
+                        bedrock[path] = bytes
+                        copied++
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        if (copied == 0) warnings += "Porting stuff.zip was present but contained no usable UI support files."
+        return copied
+    }
+
+    /** Exact Java widgets.png button crops verified against the manual Bedrock pack. */
+    private fun convertWidgetUiAssets(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        val bytes = files["\${root}assets/minecraft/textures/gui/widgets.png"] ?: return 0
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (bitmap == null) {
+            warnings += "Could not decode widgets.png for Bedrock menu-button texture extraction."
+            return 0
+        }
+        val crops = linkedMapOf(
+            "textures/ui/button_borderless_dark.png" to 66,
+            "textures/ui/button_borderless_darkhover.png" to 86,
+            "textures/ui/button_borderless_darkpressed.png" to 86,
+            "textures/ui/button_borderless_darkpressednohover.png" to 46,
+            "textures/ui/button_borderless_light.png" to 66,
+            "textures/ui/button_borderless_lighthover.png" to 86,
+            "textures/ui/button_borderless_lightpressed.png" to 86,
+            "textures/ui/button_borderless_lightpressednohover.png" to 46,
+            "textures/ui/pocket_button_default.png" to 66,
+            "textures/ui/pocket_button_hover.png" to 86,
+            "textures/ui/pocket_button_pressed.png" to 86,
+            "textures/ui/disabledButtonNoBorder.png" to 46,
+            "textures/ui/recipe_book_button_borderless_light.png" to 66,
+            "textures/ui/recipe_book_button_borderless_lighthover.png" to 86,
+            "textures/ui/recipe_book_button_borderless_lightpressed.png" to 86,
+            "textures/ui/recipe_book_button_borderless_lightpressednohover.png" to 46,
+            "textures/ui/recipe_book_dark_button.png" to 66,
+            "textures/ui/recipe_book_dark_button_pressed.png" to 86,
+            "textures/ui/recipe_book_light_button.png" to 66,
+            "textures/ui/recipe_book_light_button_pressed.png" to 86
+        )
+        var count = 0
+        for ((target, y) in crops) {
+            if (bitmap.width < 200 || bitmap.height < y + 20) continue
+            val crop = Bitmap.createBitmap(bitmap, 0, y, 200, 20)
+            bedrock[target] = encodePng(crop)
+            crop.recycle()
+            count++
+        }
+        if (bitmap.width >= 24 && bitmap.height >= 46) {
+            val crop = Bitmap.createBitmap(bitmap, 0, 22, 24, 24)
+            bedrock["textures/ui/cell_image_invert.png"] = encodePng(crop)
+            crop.recycle()
+            count++
+        }
+        if (bitmap.width > 0 && bitmap.height > 0) {
+            val crop = Bitmap.createBitmap(bitmap, 0, 0, 1, 1)
+            val png = encodePng(crop)
+            bedrock["textures/ui/focus_border_selected.png"] = png
+            bedrock["textures/ui/focus_border_white.png"] = png
+            crop.recycle()
+            count += 2
+        }
+        bitmap.recycle()
+        return count
+    }
+
+    /** Converts Java container backgrounds to the canvas dimensions used in the manual port. */
+    private fun convertContainerUi(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        val prefix = "\${root}assets/minecraft/textures/gui/container/"
+        val mappings = listOf(
+            Triple("anvil.png", "anvil.png", 176 to 166),
+            Triple("beacon.png", "beacon.png", 230 to 219),
+            Triple("blast_furnace.png", "blast_furnace.png", 176 to 166),
+            Triple("brewing_stand.png", "brewing_stand.png", 176 to 166),
+            Triple("crafting_table.png", "crafting_table.png", 176 to 166),
+            Triple("dispenser.png", "dispenser.png", 176 to 166),
+            Triple("enchanting_table.png", "enchanting_table.png", 176 to 166),
+            Triple("furnace.png", "furnace.png", 176 to 166),
+            Triple("grindstone.png", "grindstone.png", 176 to 166),
+            Triple("hopper.png", "hopper.png", 176 to 133),
+            Triple("horse.png", "horse.png", 176 to 166),
+            Triple("inventory.png", "inventory.png", 176 to 166),
+            Triple("shulker_box.png", "shulker_box.png", 176 to 167),
+            Triple("smoker.png", "smoker.png", 176 to 166),
+            Triple("villager2.png", "villager.png", 276 to 166),
+            Triple("generic_54.png", "large_chest.png", 176 to 222)
+        )
+        var count = 0
+        for ((sourceName, targetName, dimensions) in mappings) {
+            val bytes = files[prefix + sourceName] ?: continue
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+            val width = dimensions.first
+            val height = dimensions.second
+            if (bitmap.width < width || bitmap.height < height) {
+                warnings += "Container texture $sourceName is smaller than the manual-port canvas $width x $height; it was skipped."
+                bitmap.recycle()
+                continue
+            }
+            val crop = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+            bedrock["textures/gui/newgui/$targetName"] = encodePng(crop)
+            crop.recycle()
+            bitmap.recycle()
+            count++
+        }
+        if (files.containsKey(prefix + "generic_54.png")) {
+            warnings += "The manual-port small_chest.png is a custom recomposition of generic_54.png; it is not generated by a simple crop yet."
+        }
+        return count
+    }
+
+    private fun encodePng(bitmap: Bitmap): ByteArray {
+        val output = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+        return output.toByteArray()
+    }
+
     /**
      * Builds Bedrock's legacy gui.png atlas by layering the Java pack's
      * widgets.png over the supplied Bedrock base atlas. The old map/locked
-     * slot strip at x=0..53, y=106..206 is intentionally cleared; this
-     * matches the user's hand-ported reference atlas pixel-for-pixel.
+     * decorations in the Java widgets layer at x=0..39, y=106..205 are removed
+     * before compositing, leaving the Bedrock base atlas underneath intact.
      */
     private fun convertGuiAtlas(
         files: Map<String, ByteArray>,
@@ -262,11 +405,16 @@ object PackConverter {
             isDither = false
         }
         canvas.drawBitmap(base, 0f, 0f, paint)
-        canvas.drawBitmap(widgets, 0f, 0f, paint)
-        val clearPaint = android.graphics.Paint().apply {
-            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+        // Clear only the unwanted Java layer decorations, not the Bedrock base.
+        val widgetPixels = IntArray(widgets.width * widgets.height)
+        widgets.getPixels(widgetPixels, 0, widgets.width, 0, 0, widgets.width, widgets.height)
+        for (y in 106 until minOf(206, widgets.height)) {
+            for (x in 0 until minOf(40, widgets.width)) {
+                widgetPixels[y * widgets.width + x] = android.graphics.Color.TRANSPARENT
+            }
         }
-        canvas.drawRect(0f, 106f, 54f, 207f, clearPaint)
+        widgets.setPixels(widgetPixels, 0, widgets.width, 0, 0, widgets.width, widgets.height)
+        canvas.drawBitmap(widgets, 0f, 0f, paint)
         val bytes = ByteArrayOutputStream()
         output.compress(Bitmap.CompressFormat.PNG, 100, bytes)
         bedrock["textures/gui/gui.png"] = bytes.toByteArray()
