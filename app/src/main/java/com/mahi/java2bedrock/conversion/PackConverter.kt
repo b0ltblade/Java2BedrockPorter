@@ -446,21 +446,31 @@ object PackConverter {
             isDither = false
         }
         canvas.drawBitmap(base, 0f, 0f, paint)
+        // Decode returns an immutable bitmap. Make a mutable copy before editing pixels.
+        val editableWidgets = widgets.copy(Bitmap.Config.ARGB_8888, true)
+        if (editableWidgets == null) {
+            base.recycle()
+            widgets.recycle()
+            output.recycle()
+            warnings += "Could not create a mutable widgets.png bitmap; GUI overlay was skipped."
+            return 0
+        }
+        widgets.recycle()
         // Clear only the unwanted Java layer decorations, not the Bedrock base.
-        val widgetPixels = IntArray(widgets.width * widgets.height)
-        widgets.getPixels(widgetPixels, 0, widgets.width, 0, 0, widgets.width, widgets.height)
-        for (y in 106 until minOf(206, widgets.height)) {
-            for (x in 0 until minOf(40, widgets.width)) {
-                widgetPixels[y * widgets.width + x] = android.graphics.Color.TRANSPARENT
+        val widgetPixels = IntArray(editableWidgets.width * editableWidgets.height)
+        editableWidgets.getPixels(widgetPixels, 0, editableWidgets.width, 0, 0, editableWidgets.width, editableWidgets.height)
+        for (y in 106 until minOf(206, editableWidgets.height)) {
+            for (x in 0 until minOf(40, editableWidgets.width)) {
+                widgetPixels[y * editableWidgets.width + x] = android.graphics.Color.TRANSPARENT
             }
         }
-        widgets.setPixels(widgetPixels, 0, widgets.width, 0, 0, widgets.width, widgets.height)
-        canvas.drawBitmap(widgets, 0f, 0f, paint)
+        editableWidgets.setPixels(widgetPixels, 0, editableWidgets.width, 0, 0, editableWidgets.width, editableWidgets.height)
+        canvas.drawBitmap(editableWidgets, 0f, 0f, paint)
         val bytes = ByteArrayOutputStream()
         output.compress(Bitmap.CompressFormat.PNG, 100, bytes)
         bedrock["textures/gui/gui.png"] = bytes.toByteArray()
         base.recycle()
-        widgets.recycle()
+        editableWidgets.recycle()
         output.recycle()
         return 1
     }
