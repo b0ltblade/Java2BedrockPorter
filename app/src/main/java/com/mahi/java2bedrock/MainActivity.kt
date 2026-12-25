@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
                                 PackConverter.convert(source, destination, packName)
                             } }
                         }
-                        resultSummary = "${result.convertedTextures} textures converted · Java pack format ${result.sourceVersion}"
+                        resultSummary = "${result.convertedTextures} textures · ${result.convertedSounds} sounds · ${result.convertedLanguages} language files · Java format ${result.sourceVersion}"
                         details = result.warnings
                         status = "Conversion finished. Your .mcpack is ready to import into Minecraft."
                     } catch (e: Exception) {
@@ -139,7 +139,7 @@ class MainActivity : ComponentActivity() {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("CURRENT ENGINE LIMITATIONS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text("This first build converts common PNG texture paths and creates a valid Bedrock manifest. Java models, blockstates, CIT/OptiFine, sounds, fonts, and animation metadata are reported but are not yet fully ported.", style = MaterialTheme.typography.bodySmall)
+                            Text("Current support: common PNG textures (blocks, items, entities, particles, skies/environment, GUI, maps and colormaps), pack icons/manifests, OGG sound files with basic sound definitions, and Java JSON language files converted to Bedrock .lang. Models, blockstates, font providers, shaders, OptiFine/CIT and animation metadata are not converted yet.", style = MaterialTheme.typography.bodySmall)
                             Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                         }
                     }
