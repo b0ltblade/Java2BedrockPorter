@@ -28,6 +28,8 @@ object PackConverter {
         val convertedTextures: Int,
         val convertedSounds: Int,
         val convertedLanguages: Int,
+        val convertedFonts: Int,
+        val convertedMiscAssets: Int,
         val skippedFiles: Int,
         val warnings: List<String>
     )
@@ -39,7 +41,12 @@ object PackConverter {
             var entry = zip.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
-                    val safe = safePath(entry.name)
+                    val safe = safePath(entry.name)?.takeUnless {
+                        it.substringAfterLast('/').startsWith("._") ||
+                            it.substringAfterLast('/') == ".DS_Store" ||
+                            it.substringAfterLast().equals("Thumbs.db", true) ||
+                            it.startsWith("__MACOSX/")
+                    }
                     if (safe != null) {
                         val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
                         total += bytes.size
@@ -73,6 +80,8 @@ object PackConverter {
         val textureCount = convertTextures(files, root, bedrock, warnings)
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
+        val fontCount = convertFonts(files, root, bedrock, warnings)
+        val miscCount = convertMiscAssets(files, root, bedrock, warnings)
         val soundResult = convertSounds(files, root, bedrock, warnings)
         val languageCount = convertLanguages(files, root, bedrock, warnings)
 
@@ -103,7 +112,9 @@ object PackConverter {
             appendLine("Converted PNG textures: $textureCount")
             appendLine("Converted OGG sound files: ${soundResult.first}")
             appendLine("Converted language files: $languageCount")
-            appendLine("Skipped/unconverted files: ${soundResult.second}")
+            appendLine("Converted font images: $fontCount")
+            appendLine("Converted miscellaneous assets: $miscCount")
+            appendLine("Skipped/unconverted sound events: ${soundResult.second}")
             appendLine()
             appendLine("Warnings:")
             if (warnings.isEmpty()) appendLine("- No known conversion warnings.")
@@ -119,7 +130,7 @@ object PackConverter {
                 out.closeEntry()
             }
         }
-        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, soundResult.second, warnings.toList())
+        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, soundResult.second, warnings.toList())
     }
 
     private fun convertTextures(
@@ -140,8 +151,8 @@ object PackConverter {
             val category = parts[3]
             val tail = parts.drop(4).joinToString("/")
             val bedrockCategory = when (category) {
-                "block" -> "blocks"
-                "item" -> "items"
+                "block", "blocks" -> "blocks"
+                "item", "items" -> "items"
                 "entity" -> "entity"
                 "environment" -> "environment"
                 "particle" -> "particle"
@@ -156,18 +167,107 @@ object PackConverter {
                 }
                 else -> category
             }
+            var targetTail = tail
+            // Swim Pack Porter compatibility fixes for legacy Java texture names.
+            if (bedrockCategory == "blocks") {
+                targetTail = when (targetTail) {
+                    "fire_layer_0.png" -> "fire_0.png"
+                    "fire_layer_1.png" -> "fire_1.png"
+                    else -> targetTail
+                }
+            }
+            if (bedrockCategory == "gui" && targetTail == "widgets.png") targetTail = "gui.png"
+            if (bedrockCategory == "painting" && targetTail == "paintings_kristoffer_zetterstrand.png") targetTail = "kz.png"
+            if (bedrockCategory == "entity" && targetTail == "chest/normal_double.png") targetTail = "chest/double_normal.png"
             val target = if (namespace == "minecraft") {
-                "textures/$bedrockCategory/$tail"
+                "textures/$bedrockCategory/$targetTail"
             } else {
-                "textures/$namespace/$bedrockCategory/$tail"
+                "textures/$namespace/$bedrockCategory/$targetTail"
             }
             if (bedrock.putIfAbsent(target, bytes) != null) {
                 warnings += "Texture path collision at $target; the first file was kept."
             } else {
                 converted++
+                // Bedrock consumes block-destruction stages from environment.
+                if (namespace == "minecraft" && bedrockCategory == "blocks" &&
+                    targetTail.matches(Regex("destroy_stage_[0-9]+\\.png"))) {
+                    bedrock["textures/environment/$targetTail"] = bytes
+                }
             }
         }
         return converted
+    }
+
+    /**
+     * Maps Java font atlases into Bedrock's separate font directory.
+     * The ASCII atlas is named default8.png by Bedrock.
+     */
+    private fun convertFonts(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        var copied = 0
+        val prefixes = listOf(
+            "${root}assets/minecraft/textures/font/",
+            "${root}assets/minecraft/font/",
+            "${root}assets/minecraft/mcpatcher/font/"
+        )
+        for ((path, bytes) in files) {
+            val prefix = prefixes.firstOrNull { path.startsWith(it) } ?: continue
+            val relative = path.removePrefix(prefix)
+            if (relative.startsWith("._") || relative.endsWith(".DS_Store")) continue
+            if (!relative.endsWith(".png", true)) {
+                warnings += "Non-PNG font asset '$relative' was not copied; font definitions need separate compatibility handling."
+                continue
+            }
+            val targetName = if (relative.equals("ascii.png", true)) "default8.png" else relative
+            val target = "font/$targetName"
+            if (bedrock.putIfAbsent(target, bytes) == null) copied++
+            else warnings += "Font path collision at $target; the first file was kept."
+        }
+        return copied
+    }
+
+    /**
+     * Copies non-animated miscellaneous assets that have reasonably direct
+     * Bedrock counterparts: MCPatcher colormaps, title panoramas and sounds.
+     * Sky .properties and cube-map generation are deliberately left for a
+     * dedicated image/configuration implementation rather than guessed.
+     */
+    private fun convertMiscAssets(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        var copied = 0
+        val mappings = listOf(
+            "${root}assets/minecraft/mcpatcher/colormap/" to "textures/colormap/",
+            "${root}assets/minecraft/textures/gui/title/background/" to "textures/ui/"
+        )
+        for ((path, bytes) in files) {
+            if (path.startsWith("${root}assets/minecraft/textures/blocks/destroy_stage_")) continue
+            val mapping = mappings.firstOrNull { path.startsWith(it.first) }
+            if (mapping != null) {
+                val relative = path.removePrefix(mapping.first)
+                if (relative.startsWith("._") || relative.endsWith(".DS_Store")) continue
+                val target = mapping.second + relative
+                if (bedrock.putIfAbsent(target, bytes) == null) copied++
+                continue
+            }
+            val soundPrefix = "${root}assets/minecraft/sounds/"
+            if (path.startsWith(soundPrefix) && !path.endsWith(".ogg", true)) {
+                val relative = path.removePrefix(soundPrefix)
+                if (relative.startsWith("._") || relative.endsWith(".DS_Store")) continue
+                if (bedrock.putIfAbsent("sounds/$relative", bytes) == null) copied++
+            }
+        }
+        if (files.keys.any { it.startsWith("${root}assets/minecraft/mcpatcher/sky/") }) {
+            warnings += "MCPatcher sky assets were detected. Their .properties timing/blending rules and cubemap projection are not yet converted; sky conversion remains a follow-up within Advanced Assets."
+        }
+        return copied
     }
 
     /**
