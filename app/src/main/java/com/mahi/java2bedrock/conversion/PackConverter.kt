@@ -34,6 +34,7 @@ object PackConverter {
         val convertedFonts: Int,
         val convertedMiscAssets: Int,
         val convertedSkyFaces: Int,
+        val convertedArmorTextures: Int,
         val skippedFiles: Int,
         val warnings: List<String>
     )
@@ -82,6 +83,7 @@ object PackConverter {
 
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
+        val armorCount = convertArmor(files, root, bedrock, warnings)
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -120,6 +122,7 @@ object PackConverter {
             appendLine("Converted font images: $fontCount")
             appendLine("Converted miscellaneous assets: $miscCount")
             appendLine("Generated sky cubemap faces: $skyFaceCount")
+            appendLine("Converted wearable armor textures: $armorCount")
             appendLine("Skipped/unconverted sound events: ${soundResult.second}")
             appendLine()
             appendLine("Warnings:")
@@ -136,7 +139,7 @@ object PackConverter {
                 out.closeEntry()
             }
         }
-        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, skyFaceCount, soundResult.second, warnings.toList())
+        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, skyFaceCount, armorCount, soundResult.second, warnings.toList())
     }
 
     private fun convertTextures(
@@ -156,6 +159,8 @@ object PackConverter {
             val namespace = parts[1]
             val category = parts[3]
             val tail = parts.drop(4).joinToString("/")
+            // Wearable armor has dedicated Bedrock filenames and is handled by convertArmor().
+            if (namespace == "minecraft" && category == "models" && tail.startsWith("armor/")) continue
             val bedrockCategory = when (category) {
                 "block", "blocks" -> "blocks"
                 "item", "items" -> "items"
@@ -202,6 +207,103 @@ object PackConverter {
             }
         }
         return converted
+    }
+
+    /**
+     * Maps Java wearable armor layer textures to Bedrock's required names.
+     * Java uses e.g. diamond_layer_1.png; Bedrock expects diamond_1.png.
+     * Leather's base and overlay layers are composited because Bedrock uses
+     * one tinted leather texture per layer.
+     */
+    private fun convertArmor(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val prefix = "${root}assets/minecraft/textures/models/armor/"
+        val mappings = mapOf(
+            "chainmail_layer_1.png" to "chain_1.png",
+            "chainmail_layer_2.png" to "chain_2.png",
+            "diamond_layer_1.png" to "diamond_1.png",
+            "diamond_layer_2.png" to "diamond_2.png",
+            "gold_layer_1.png" to "gold_1.png",
+            "gold_layer_2.png" to "gold_2.png",
+            "iron_layer_1.png" to "iron_1.png",
+            "iron_layer_2.png" to "iron_2.png",
+            "netherite_layer_1.png" to "netherite_1.png",
+            "netherite_layer_2.png" to "netherite_2.png",
+            "turtle_layer_1.png" to "turtle_1.png",
+            "turtle_layer_2.png" to "turtle_2.png"
+        )
+        var copied = 0
+        for ((sourceName, targetName) in mappings) {
+            val bytes = files[prefix + sourceName] ?: continue
+            if (bedrock.putIfAbsent("textures/models/armor/$targetName", bytes) == null) copied++
+            else warnings += "Armor texture collision at $targetName; the first file was kept."
+        }
+
+        val leatherBase = files[prefix + "leather_layer_1.png"]
+        val leatherOverlay = files[prefix + "leather_layer_1_overlay.png"]
+        val leatherLegs = files[prefix + "leather_layer_2.png"]
+        if (leatherBase != null || leatherOverlay != null || leatherLegs != null) {
+            if (leatherBase != null && leatherOverlay != null) {
+                val base = BitmapFactory.decodeByteArray(leatherBase, 0, leatherBase.size)
+                val overlay = BitmapFactory.decodeByteArray(leatherOverlay, 0, leatherOverlay.size)
+                if (base != null && overlay != null && base.width == overlay.width && base.height == overlay.height) {
+                    val merged = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(merged)
+                    canvas.drawBitmap(base, 0f, 0f, null)
+                    canvas.drawBitmap(overlay, 0f, 0f, null)
+                    val tga = encodeTga32(merged)
+                    if (bedrock.putIfAbsent("textures/models/armor/leather_1.tga", tga) == null) copied++
+                    merged.recycle()
+                } else warnings += "Leather armor base/overlay dimensions did not match; leather_1.tga was not generated."
+                base?.recycle()
+                overlay?.recycle()
+            } else if (leatherBase != null) {
+                val bitmap = BitmapFactory.decodeByteArray(leatherBase, 0, leatherBase.size)
+                if (bitmap != null) {
+                    if (bedrock.putIfAbsent("textures/models/armor/leather_1.tga", encodeTga32(bitmap)) == null) copied++
+                    bitmap.recycle()
+                }
+            } else warnings += "Leather armor overlay exists without leather_layer_1.png; leather_1.tga was not generated."
+            if (leatherLegs != null) {
+                val bitmap = BitmapFactory.decodeByteArray(leatherLegs, 0, leatherLegs.size)
+                if (bitmap != null) {
+                    if (bedrock.putIfAbsent("textures/models/armor/leather_2.tga", encodeTga32(bitmap)) == null) copied++
+                    bitmap.recycle()
+                }
+            }
+        }
+        return copied
+    }
+
+    /** Writes an uncompressed 32-bit top-left-origin TGA with BGRA pixels. */
+    private fun encodeTga32(bitmap: Bitmap): ByteArray {
+        val width = bitmap.width
+        val height = bitmap.height
+        require(width in 1..65535 && height in 1..65535) { "Armor texture dimensions are invalid." }
+        val out = ByteArrayOutputStream(18 + width * height * 4)
+        out.write(0) // ID length
+        out.write(0) // no color map
+        out.write(2) // uncompressed true-color image
+        repeat(5) { out.write(0) } // color-map specification
+        out.write(0); out.write(0) // x origin
+        out.write(0); out.write(0) // y origin
+        out.write(width and 0xff); out.write((width shr 8) and 0xff)
+        out.write(height and 0xff); out.write((height shr 8) and 0xff)
+        out.write(32) // bits per pixel
+        out.write(0x28) // 8 alpha bits, top-left origin
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        for (pixel in pixels) {
+            out.write(pixel and 0xff)          // B
+            out.write((pixel shr 8) and 0xff)   // G
+            out.write((pixel shr 16) and 0xff)  // R
+            out.write((pixel ushr 24) and 0xff) // A
+        }
+        return out.toByteArray()
     }
 
     /**
