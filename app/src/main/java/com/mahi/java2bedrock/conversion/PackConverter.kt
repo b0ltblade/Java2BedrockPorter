@@ -48,7 +48,7 @@ object PackConverter {
                     val safe = safePath(entry.name)?.takeUnless {
                         it.substringAfterLast('/').startsWith("._") ||
                             it.substringAfterLast('/') == ".DS_Store" ||
-                            it.substringAfterLast().equals("Thumbs.db", true) ||
+                            it.substringAfterLast('/').equals("Thumbs.db", true) ||
                             it.startsWith("__MACOSX/")
                     }
                     if (safe != null) {
