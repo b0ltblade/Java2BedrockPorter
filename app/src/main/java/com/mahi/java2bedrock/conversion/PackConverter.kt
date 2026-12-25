@@ -35,11 +35,12 @@ object PackConverter {
         val convertedMiscAssets: Int,
         val convertedSkyFaces: Int,
         val convertedArmorTextures: Int,
+        val convertedUiAtlases: Int,
         val skippedFiles: Int,
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -84,6 +85,7 @@ object PackConverter {
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
+        val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -123,6 +125,7 @@ object PackConverter {
             appendLine("Converted miscellaneous assets: $miscCount")
             appendLine("Generated sky cubemap faces: $skyFaceCount")
             appendLine("Converted wearable armor textures: $armorCount")
+            appendLine("Generated Bedrock GUI atlas overlays: $guiAtlasCount")
             appendLine("Skipped/unconverted sound events: ${soundResult.second}")
             appendLine()
             appendLine("Warnings:")
@@ -139,7 +142,7 @@ object PackConverter {
                 out.closeEntry()
             }
         }
-        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, skyFaceCount, armorCount, soundResult.second, warnings.toList())
+        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, fontCount, miscCount, skyFaceCount, armorCount, guiAtlasCount, soundResult.second, warnings.toList())
     }
 
     private fun convertTextures(
@@ -207,6 +210,70 @@ object PackConverter {
             }
         }
         return converted
+    }
+
+    /**
+     * Builds Bedrock's legacy gui.png atlas by layering the Java pack's
+     * widgets.png over the supplied Bedrock base atlas. The old map/locked
+     * slot strip at x=0..53, y=106..206 is intentionally cleared; this
+     * matches the user's hand-ported reference atlas pixel-for-pixel.
+     */
+    private fun convertGuiAtlas(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        guiBasePng: ByteArray?,
+        warnings: MutableSet<String>
+    ): Int {
+        if (guiBasePng == null) {
+            warnings += "The Bedrock GUI base atlas was not bundled; widgets.png could not be composited into textures/gui/gui.png."
+            return 0
+        }
+        val widgetBytes = files["${root}assets/minecraft/textures/gui/widgets.png"]
+        val base = BitmapFactory.decodeByteArray(guiBasePng, 0, guiBasePng.size)
+        if (base == null) {
+            warnings += "The bundled gui.png base atlas could not be decoded."
+            return 0
+        }
+        if (widgetBytes == null) {
+            bedrock["textures/gui/gui.png"] = guiBasePng
+            base.recycle()
+            warnings += "The Java pack has no textures/gui/widgets.png; the Bedrock GUI base atlas was copied without a Java overlay."
+            return 1
+        }
+        val widgets = BitmapFactory.decodeByteArray(widgetBytes, 0, widgetBytes.size)
+        if (widgets == null) {
+            base.recycle()
+            warnings += "The Java widgets.png atlas could not be decoded; the Bedrock GUI base atlas was copied without an overlay."
+            bedrock["textures/gui/gui.png"] = guiBasePng
+            return 1
+        }
+        if (base.width != widgets.width || base.height != widgets.height) {
+            base.recycle()
+            widgets.recycle()
+            warnings += "The Bedrock GUI base and Java widgets.png dimensions differ; atlas overlay was skipped."
+            return 0
+        }
+        val output = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = false
+            isFilterBitmap = false
+            isDither = false
+        }
+        canvas.drawBitmap(base, 0f, 0f, paint)
+        canvas.drawBitmap(widgets, 0f, 0f, paint)
+        val clearPaint = android.graphics.Paint().apply {
+            xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
+        }
+        canvas.drawRect(0f, 106f, 54f, 207f, clearPaint)
+        val bytes = ByteArrayOutputStream()
+        output.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+        bedrock["textures/gui/gui.png"] = bytes.toByteArray()
+        base.recycle()
+        widgets.recycle()
+        output.recycle()
+        return 1
     }
 
     /**
