@@ -308,12 +308,18 @@ object PackConverter {
     /** Converts Java container backgrounds to the canvas dimensions used in the manual port. */
     private fun convertContainerUi(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         val prefix = "${root}assets/minecraft/textures/gui/container/"
+        // Legacy packs (including 1.8.9) use villager.png; intermediate modern
+        // packs used villager2.png before Java 1.20.2 renamed it.
+        val villagerTexture = if (files.containsKey(prefix + "villager2.png")) "villager2.png" else "villager.png"
         val mappings = listOf(
             Triple("anvil.png", "anvil.png", 176 to 166),
             Triple("beacon.png", "beacon.png", 230 to 219),
             Triple("blast_furnace.png", "blast_furnace.png", 176 to 166),
             Triple("brewing_stand.png", "brewing_stand.png", 176 to 166),
             Triple("crafting_table.png", "crafting_table.png", 176 to 166),
+            Triple("cartography_table.png", "cartography_table.png", 176 to 166),
+            Triple("crafter.png", "crafter.png", 176 to 166),
+            Triple("smithing.png", "smithing.png", 176 to 166),
             Triple("dispenser.png", "dispenser.png", 176 to 166),
             Triple("enchanting_table.png", "enchanting_table.png", 176 to 166),
             Triple("furnace.png", "furnace.png", 176 to 166),
@@ -323,7 +329,7 @@ object PackConverter {
             Triple("inventory.png", "inventory.png", 176 to 166),
             Triple("shulker_box.png", "shulker_box.png", 176 to 167),
             Triple("smoker.png", "smoker.png", 176 to 166),
-            Triple("villager2.png", "villager.png", 276 to 166),
+            Triple(villagerTexture, "villager.png", 276 to 166),
             Triple("generic_54.png", "large_chest.png", 176 to 222)
         )
         var count = 0
@@ -386,6 +392,52 @@ object PackConverter {
                 }
                 generic.recycle()
             }
+        }
+        // Modern Java (1.20.2+) split many container GUI sheets into
+        // individual sprites. Map only sprites verified against the manual
+        // Bedrock reference; do not synthesize assets with guessed crops.
+        val spriteMappings = linkedMapOf(
+            "anvil/error.png" to "anvil_error.png",
+            "anvil/text_field.png" to "anvil_field.png",
+            "beacon/cancel.png" to "beacon_cancel.png",
+            "beacon/confirm.png" to "beacon_confirm.png",
+            "blast_furnace/burn_progress.png" to "blast_furnace_arrow.png",
+            "blast_furnace/lit_progress.png" to "blast_furnace_flame.png",
+            "brewing_stand/brew_progress.png" to "brewing_arrow.png",
+            "brewing_stand/bubbles.png" to "brewing_bubbles.png",
+            "brewing_stand/fuel_length.png" to "brewing_fuel.png",
+            "cartography_table/duplicated_map.png" to "cartography_duplicated_map.png",
+            "anvil/text_field.png" to "cartography_field.png",
+            "cartography_table/locked.png" to "cartography_locked.png",
+            "cartography_table/map.png" to "cartography_map.png",
+            "cartography_table/scaled_map.png" to "cartography_scaled_map.png",
+            "crafter/disabled_slot.png" to "crafter_disabled_slot.png",
+            "creative_inventory/scroller.png" to "creative_scroller.png",
+            "enchanting_table/level_1.png" to "enchanting_level_1.png",
+            "enchanting_table/level_1_disabled.png" to "enchanting_level_1_off.png",
+            "enchanting_table/level_2.png" to "enchanting_level_2.png",
+            "enchanting_table/level_2_disabled.png" to "enchanting_level_2_off.png",
+            "enchanting_table/level_3.png" to "enchanting_level_3.png",
+            "enchanting_table/level_3_disabled.png" to "enchanting_level_3_off.png",
+            "blast_furnace/burn_progress.png" to "furnace_arrow.png",
+            "blast_furnace/lit_progress.png" to "furnace_flame.png",
+            "grindstone/error.png" to "grindstone_error.png",
+            "horse/chest_slots.png" to "horse_chest.png",
+            "anvil/error.png" to "smithing_error.png",
+            "blast_furnace/burn_progress.png" to "smoker_arrow.png",
+            "blast_furnace/lit_progress.png" to "smoker_flame.png",
+            "villager/trade_arrow.png" to "villager_arrow.png",
+            "villager/trade_arrow_out_of_stock.png" to "villager_arrow_out.png",
+            "villager/scroller.png" to "villager_scroller.png",
+            "villager/experience_bar_background.png" to "villager_xp_bg.png",
+            "villager/experience_bar_current.png" to "villager_xp_current.png",
+            "villager/experience_bar_result.png" to "villager_xp_result.png"
+        )
+        val spritePrefix = "${root}assets/minecraft/textures/gui/sprites/container/"
+        for ((sourceName, targetName) in spriteMappings) {
+            val sprite = files[spritePrefix + sourceName] ?: continue
+            bedrock["textures/gui/newgui/$targetName"] = sprite
+            count++
         }
         return count
     }
