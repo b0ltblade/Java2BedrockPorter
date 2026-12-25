@@ -319,9 +319,18 @@ object PackConverter {
                 val overlay = BitmapFactory.decodeByteArray(leatherOverlay, 0, leatherOverlay.size)
                 if (base != null && overlay != null && base.width == overlay.width && base.height == overlay.height) {
                     val merged = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-                    val canvas = android.graphics.Canvas(merged)
-                    canvas.drawBitmap(base, 0f, 0f, null)
-                    canvas.drawBitmap(overlay, 0f, 0f, null)
+                    val basePixels = IntArray(base.width * base.height)
+                    val overlayPixels = IntArray(overlay.width * overlay.height)
+                    base.getPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
+                    overlay.getPixels(overlayPixels, 0, overlay.width, 0, 0, overlay.width, overlay.height)
+                    // Bedrock's leather overlay uses alpha=1 as its tint mask, not opaque alpha=255.
+                    for (i in basePixels.indices) {
+                        val overlayPixel = overlayPixels[i]
+                        if ((overlayPixel ushr 24) != 0) {
+                            basePixels[i] = (1 shl 24) or (overlayPixel and 0x00ffffff)
+                        }
+                    }
+                    merged.setPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
                     val tga = encodeTga32(merged)
                     if (bedrock.putIfAbsent("textures/models/armor/leather_1.tga", tga) == null) copied++
                     merged.recycle()
