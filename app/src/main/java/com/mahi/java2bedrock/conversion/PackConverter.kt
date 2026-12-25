@@ -396,7 +396,7 @@ object PackConverter {
         // Modern Java (1.20.2+) split many container GUI sheets into
         // individual sprites. Map only sprites verified against the manual
         // Bedrock reference; do not synthesize assets with guessed crops.
-        val spriteMappings = linkedMapOf(
+        val spriteMappings = listOf(
             "anvil/error.png" to "anvil_error.png",
             "anvil/text_field.png" to "anvil_field.png",
             "beacon/cancel.png" to "beacon_cancel.png",
