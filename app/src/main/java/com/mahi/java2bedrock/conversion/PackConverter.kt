@@ -316,7 +316,7 @@ object PackConverter {
     }
 
     private fun safePath(raw: String): String? {
-        val normalized = raw.replace('\\\\', '/')
+        val normalized = raw.replace('\\', '/')
         if (normalized.startsWith('/') || normalized.matches(Regex("^[A-Za-z]:.*")) ||
             normalized.split('/').any { it == ".." }) return null
         return normalized.removePrefix("./")
