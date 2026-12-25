@@ -382,7 +382,7 @@ object PackConverter {
             Triple("inventory.png", "inventory.png", 176 to 166),
             Triple("shulker_box.png", "shulker_box.png", 176 to 167),
             Triple("smoker.png", "smoker.png", 176 to 166),
-            Triple("villager2.png", "villager.png", 276 to 166),
+            Triple("villager.png", "villager.png", 276 to 166),
             Triple("generic_54.png", "large_chest.png", 176 to 222)
         )
         var count = 0
