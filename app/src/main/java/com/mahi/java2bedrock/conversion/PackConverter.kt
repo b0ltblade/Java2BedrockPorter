@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, manualUiAssetsZip: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -86,11 +86,13 @@ object PackConverter {
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
+        // Copy manual-port Bedrock UI support textures first; Java-specific backgrounds override them below.
+        val manualUiBaseCount = copyManualUiAssets(manualUiAssetsZip, bedrock, warnings)
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val uiAssetCount = containerUiCount + portingUiCount + widgetUiCount
+        val uiAssetCount = manualUiBaseCount + containerUiCount + portingUiCount + widgetUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -218,6 +220,38 @@ object PackConverter {
         return converted
     }
 
+    /** Copies the verified manual-port Bedrock container/creative UI support textures. */
+    private fun copyManualUiAssets(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        if (archiveBytes == null) {
+            warnings += "manual_ui_assets.zip was not bundled; manual-port container and creative UI support textures were not copied."
+            return 0
+        }
+        var copied = 0
+        var total = 0L
+        ZipInputStream(archiveBytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val path = safePath(entry.name)
+                    if (path != null && path.startsWith("textures/gui/newgui/") &&
+                        !path.substringAfterLast('/').equals("Thumbs.db", true) &&
+                        !path.substringAfterLast('/').startsWith("._") &&
+                        !path.startsWith("__MACOSX/")) {
+                        val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
+                        total += bytes.size
+                        if (total > MAX_UNCOMPRESSED) error("manual_ui_assets.zip exceeds the 256 MB extraction safety limit.")
+                        bedrock[path] = bytes
+                        copied++
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        if (copied == 0) warnings += "manual_ui_assets.zip contained no textures/gui/newgui support assets."
+        return copied
+    }
+
     private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         if (archiveBytes == null) {
             warnings += "Porting stuff.zip was not bundled; Bedrock UI definitions and support assets were not copied."
@@ -314,6 +348,7 @@ object PackConverter {
             Triple("blast_furnace.png", "blast_furnace.png", 176 to 166),
             Triple("brewing_stand.png", "brewing_stand.png", 176 to 166),
             Triple("crafting_table.png", "crafting_table.png", 176 to 166),
+            Triple("crafter.png", "crafter.png", 176 to 166),
             // Java 1.14+ workstation screens use separate 256x256 atlases;
             // their screen backgrounds occupy the same 176x166 top-left canvas.
             Triple("cartography_table.png", "cartography_table.png", 176 to 166),
@@ -329,7 +364,9 @@ object PackConverter {
             Triple("inventory.png", "inventory.png", 176 to 166),
             Triple("shulker_box.png", "shulker_box.png", 176 to 167),
             Triple("smoker.png", "smoker.png", 176 to 166),
+            // Java 1.21 renamed the villager background from villager2.png to villager.png.
             Triple("villager2.png", "villager.png", 276 to 166),
+            Triple("villager.png", "villager.png", 276 to 166),
             Triple("generic_54.png", "large_chest.png", 176 to 222)
         )
         var count = 0
