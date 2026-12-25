@@ -88,8 +88,8 @@ object PackConverter {
         if (files.keys.any { it.contains("/models/") || it.contains("/blockstates/") }) {
             warnings += "Java block/item models and blockstates were detected but are reserved for Stage 4; their geometry and behavior were not converted."
         }
-        if (files.keys.any { it.contains("/font/") || it.endsWith(".ttf") || it.endsWith(".otf") }) {
-            warnings += "Java font providers and font assets were detected. They do not have a direct drop-in Bedrock equivalent and were not converted."
+        if (files.keys.any { it.endsWith(".ttf", true) || it.endsWith(".otf", true) || it.endsWith("/font/default.json") }) {
+            warnings += "Java font provider definitions or scalable font files were detected. PNG font atlases are copied, but provider behavior is not directly portable to Bedrock."
         }
         if (files.keys.any { it.contains("/shaders/") }) warnings += "Java shader files were detected; Bedrock uses a different rendering pipeline."
         if (files.keys.any { it.contains("optifine/") || it.contains("citresewn/") || it.contains("mcpatcher/") }) {
@@ -258,10 +258,9 @@ object PackConverter {
                 continue
             }
             val soundPrefix = "${root}assets/minecraft/sounds/"
-            if (path.startsWith(soundPrefix) && !path.endsWith(".ogg", true)) {
-                val relative = path.removePrefix(soundPrefix)
-                if (relative.startsWith("._") || relative.endsWith(".DS_Store")) continue
-                if (bedrock.putIfAbsent("sounds/$relative", bytes) == null) copied++
+            if (path.startsWith(soundPrefix) && !path.endsWith(".ogg", true) &&
+                !path.endsWith("sounds.json", true)) {
+                warnings += "Non-OGG sound asset '${path.removePrefix(soundPrefix)}' was not copied; Bedrock resource-pack audio uses OGG."
             }
         }
         if (files.keys.any { it.startsWith("${root}assets/minecraft/mcpatcher/sky/") }) {
