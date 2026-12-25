@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, fallbackUiZip: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -88,9 +88,11 @@ object PackConverter {
         val armorCount = convertArmor(files, root, bedrock, warnings)
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        val fallbackUiCount = copyFallbackUiAssets(fallbackUiZip, bedrock, warnings)
+        val creativeUiCount = convertCreativeInventoryUi(files, root, bedrock, warnings)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val uiAssetCount = containerUiCount + portingUiCount + widgetUiCount
+        val uiAssetCount = containerUiCount + portingUiCount + fallbackUiCount + creativeUiCount + widgetUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -313,6 +315,8 @@ object PackConverter {
             Triple("beacon.png", "beacon.png", 230 to 219),
             Triple("blast_furnace.png", "blast_furnace.png", 176 to 166),
             Triple("brewing_stand.png", "brewing_stand.png", 176 to 166),
+            Triple("cartography_table.png", "cartography_table.png", 176 to 166),
+            Triple("crafter.png", "crafter.png", 176 to 166),
             Triple("crafting_table.png", "crafting_table.png", 176 to 166),
             Triple("dispenser.png", "dispenser.png", 176 to 166),
             Triple("enchanting_table.png", "enchanting_table.png", 176 to 166),
@@ -322,13 +326,29 @@ object PackConverter {
             Triple("horse.png", "horse.png", 176 to 166),
             Triple("inventory.png", "inventory.png", 176 to 166),
             Triple("shulker_box.png", "shulker_box.png", 176 to 167),
+            Triple("smithing.png", "smithing", 176 to 166),
             Triple("smoker.png", "smoker.png", 176 to 166),
             Triple("villager2.png", "villager.png", 276 to 166),
             Triple("generic_54.png", "large_chest.png", 176 to 222)
         )
+        val compatibleSources = mapOf(
+            "blast_furnace.png" to "furnace.png",
+            "smoker.png" to "furnace.png",
+            "grindstone.png" to "anvil.png",
+            "shulker_box.png" to "generic_54.png",
+            "cartography_table.png" to "crafting_table.png",
+            "crafter.png" to "crafting_table.png",
+            "smithing.png" to "anvil.png"
+        )
         var count = 0
         for ((sourceName, targetName, dimensions) in mappings) {
-            val bytes = files[prefix + sourceName] ?: continue
+            val directBytes = files[prefix + sourceName]
+            val fallbackName = compatibleSources[sourceName]
+                ?: if (sourceName == "villager2.png") "villager.png" else null
+            val bytes = directBytes ?: fallbackName?.let { files[prefix + it] } ?: continue
+            if (directBytes == null && fallbackName != null) {
+                warnings += "Container texture $sourceName was unavailable; reused compatible Java texture $fallbackName."
+            }
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
             val width = dimensions.first
             val height = dimensions.second
@@ -385,6 +405,90 @@ object PackConverter {
                     warnings += "generic_54.png is too small to create the manual-port small_chest.png and large_chest.png canvases."
                 }
                 generic.recycle()
+            }
+        }
+        return count
+    }
+
+    /** Copies only the bundled Bedrock UI fallback textures. Java-derived assets are applied afterwards and take priority. */
+    private fun copyFallbackUiAssets(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        if (archiveBytes == null) {
+            warnings += "The Bedrock UI fallback archive was not bundled; missing creative UI textures may remain unresolved."
+            return 0
+        }
+        var copied = 0
+        var total = 0L
+        ZipInputStream(archiveBytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val path = safePath(entry.name)
+                    if (path != null && path.startsWith("textures/gui/newgui/") && path.endsWith(".png", true)) {
+                        val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
+                        total += bytes.size
+                        if (total > MAX_UNCOMPRESSED) error("Bedrock UI fallback archive exceeds the 256 MB extraction safety limit.")
+                        if (bedrock.putIfAbsent(path, bytes) == null) copied++
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        return copied
+    }
+
+    /** Extracts Java 1.8.9 creative-inventory UI sprites into the paths used by the bundled Bedrock UI definitions. */
+    private fun convertCreativeInventoryUi(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        val prefix = "${root}assets/minecraft/textures/gui/container/creative_inventory/"
+        var count = 0
+
+        fun writeCrop(sourceName: String, x: Int, y: Int, width: Int, height: Int, target: String) {
+            val bytes = files[prefix + sourceName] ?: return
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: run {
+                warnings += "Could not decode creative-inventory source $sourceName; its Bedrock UI sprite was skipped."
+                return
+            }
+            if (x < 0 || y < 0 || width <= 0 || height <= 0 || bitmap.width < x + width || bitmap.height < y + height) {
+                warnings += "Creative-inventory source $sourceName is too small for the verified crop used by $target."
+                bitmap.recycle()
+                return
+            }
+            val crop = Bitmap.createBitmap(bitmap, x, y, width, height)
+            bedrock[target] = encodePng(crop)
+            crop.recycle()
+            bitmap.recycle()
+            count++
+        }
+
+        // Java 1.8.9's creative inventory panel is 195 x 136 inside a 256 x 256 canvas.
+        writeCrop("tab_items.png", 0, 0, 195, 136, "textures/gui/newgui/creative_panel.png")
+        // One complete 18 x 18 slot from the first row of the Java creative grid.
+        writeCrop("tab_items.png", 9, 19, 18, 18, "textures/gui/newgui/creative_slot.png")
+        // Search input field and scrollbar track from their actual Java creative screens.
+        writeCrop("tab_item_search.png", 80, 0, 96, 18, "textures/gui/newgui/creative_search_field.png")
+        writeCrop("tab_items.png", 181, 17, 14, 105, "textures/gui/newgui/creative_track.png")
+
+        val tabsBytes = files[prefix + "tabs.png"]
+        if (tabsBytes != null) {
+            val tabs = BitmapFactory.decodeByteArray(tabsBytes, 0, tabsBytes.size)
+            if (tabs == null) {
+                warnings += "Could not decode creative-inventory tabs.png; Bedrock tab fallback textures were retained."
+            } else {
+                if (tabs.width >= 144 && tabs.height >= 64) {
+                    val targetIds = listOf(1, 2, 3, 4, 6, 7)
+                    for ((column, targetId) in targetIds.withIndex()) {
+                        val normal = Bitmap.createBitmap(tabs, column * 24, 0, 24, 32)
+                        bedrock["textures/gui/newgui/creative_tab_$targetId.png"] = encodePng(normal)
+                        normal.recycle()
+                        val selected = Bitmap.createBitmap(tabs, column * 24, 32, 24, 32)
+                        bedrock["textures/gui/newgui/creative_tab_${targetId}_on.png"] = encodePng(selected)
+                        selected.recycle()
+                        count += 2
+                    }
+                } else {
+                    warnings += "Creative-inventory tabs.png is too small for the expected 24 x 32 tab cells."
+                }
+                tabs.recycle()
             }
         }
         return count
