@@ -87,8 +87,8 @@ class MainActivity : ComponentActivity() {
                         details = result.warnings
                         status = "Conversion finished. Your .mcpack is ready to import into Minecraft."
                     } catch (e: Exception) {
-                        status = "Conversion failed: ${e.message ?: "Unknown error"}"
-                        details = emptyList()
+                        status = "Conversion failed [${e.javaClass.simpleName}]: ${e.message ?: e.toString()}"
+                        details = e.stackTrace.take(12).map { "at $it" }
                     } finally { busy = false }
                 }
             }
