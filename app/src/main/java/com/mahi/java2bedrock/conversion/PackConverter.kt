@@ -10,9 +10,13 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** Best-effort Java resource-pack to Bedrock resource-pack converter.
- *  This first engine intentionally handles common vanilla texture layouts and reports
- *  features that require semantic conversion rather than pretending they were ported.
+/**
+ * Best-effort Java resource-pack porter.
+ *
+ * Stages 1-2 support common texture paths, pack metadata/icons, Java sound files
+ * with simple sound-event definitions, and JSON language files. Java-only
+ * semantics (models, blockstates, animation metadata, font providers, shaders,
+ * OptiFine/CIT, etc.) are reported instead of being silently misrepresented.
  */
 object PackConverter {
     private const val MAX_ENTRIES = 20_000
@@ -22,6 +26,8 @@ object PackConverter {
         val packName: String,
         val sourceVersion: String,
         val convertedTextures: Int,
+        val convertedSounds: Int,
+        val convertedLanguages: Int,
         val skippedFiles: Int,
         val warnings: List<String>
     )
@@ -48,41 +54,90 @@ object PackConverter {
         }
         require(files.isNotEmpty()) { "The selected ZIP contains no readable files." }
 
-        val root = detectRoot(files.keys) ?: error("Could not find assets/<namespace>/ in this ZIP. Is it a Java resource pack?")
-        val meta = files["${root}pack.mcmeta"] ?: files["pack.mcmeta"]
+        val root = detectRoot(files) ?: error("Could not find a Java resource-pack root containing pack.mcmeta and assets/<namespace>/.")
+        val meta = files["${root}pack.mcmeta"]
         val sourceVersion = detectPackFormat(meta)
-        val warnings = mutableListOf<String>()
+        val warnings = linkedSetOf<String>()
         if (sourceVersion == "Unknown") warnings += "Could not read pack_format from pack.mcmeta."
         if (root.isNotEmpty()) warnings += "Removed the enclosing folder '${root.removeSuffix("/")}' from the source archive."
 
-        val bedrock = linkedMapOf<String, ByteArray>()
-        var textures = 0
-        var skipped = 0
-        val namespaces = files.keys.filter { it.startsWith("${root}assets/") }
-            .mapNotNull { it.removePrefix("${root}assets/").substringBefore('/') }.distinct()
-        if (namespaces.any { it != "minecraft" }) warnings += "Custom namespaces detected (${namespaces.filter { it != "minecraft" }.joinToString()}). Their textures are copied where possible, but Java model/namespace semantics are not converted."
+        val namespaces = files.keys.asSequence()
+            .filter { it.startsWith("${root}assets/") }
+            .mapNotNull { it.removePrefix("${root}assets/").substringBefore('/').takeIf(String::isNotBlank) }
+            .distinct().toList()
+        if (namespaces.any { it != "minecraft" }) {
+            warnings += "Custom namespaces detected (${namespaces.filter { it != "minecraft" }.joinToString()}). Their files are retained in namespaced texture/sound paths where possible, but Java namespace behavior is not identical in Bedrock."
+        }
 
+        val bedrock = linkedMapOf<String, ByteArray>()
+        val textureCount = convertTextures(files, root, bedrock, warnings)
+        if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
+
+        val soundResult = convertSounds(files, root, bedrock, warnings)
+        val languageCount = convertLanguages(files, root, bedrock, warnings)
+
+        if (files.keys.any { it.contains("/models/") || it.contains("/blockstates/") }) {
+            warnings += "Java block/item models and blockstates were detected but are reserved for Stage 4; their geometry and behavior were not converted."
+        }
+        if (files.keys.any { it.contains("/font/") || it.endsWith(".ttf") || it.endsWith(".otf") }) {
+            warnings += "Java font providers and font assets were detected. They do not have a direct drop-in Bedrock equivalent and were not converted."
+        }
+        if (files.keys.any { it.contains("/shaders/") }) warnings += "Java shader files were detected; Bedrock uses a different rendering pipeline."
+        if (files.keys.any { it.contains("optifine/") || it.contains("citresewn/") || it.contains("mcpatcher/") }) {
+            warnings += "OptiFine/CIT features were detected but are not directly supported by this converter."
+        }
+        if (files.keys.any { it.endsWith(".mcmeta") }) {
+            warnings += "Minecraft .mcmeta files were detected. Animation metadata conversion is reserved for Stage 3; other metadata may also need manual adaptation."
+        }
+
+        if (textureCount == 0) warnings += "No PNG textures were found in a recognized Java assets/<namespace>/textures directory."
+        if (soundResult.first == 0 && files.keys.any { it.contains("/sounds/") }) {
+            warnings += "Sound files were found but none could be mapped to a supported OGG sound definition."
+        }
+
+        val packName = requestedName.trim().ifBlank { "Converted Java Pack" }.take(64)
+        bedrock["manifest.json"] = createManifest(packName, sourceVersion).toByteArray(Charsets.UTF_8)
+        bedrock["conversion_report.txt"] = buildString {
+            appendLine("Java2Bedrock Porter 0.2.0")
+            appendLine("Source pack format: $sourceVersion")
+            appendLine("Converted PNG textures: $textureCount")
+            appendLine("Converted OGG sound files: ${soundResult.first}")
+            appendLine("Converted language files: $languageCount")
+            appendLine("Skipped/unconverted files: ${soundResult.second}")
+            appendLine()
+            appendLine("Warnings:")
+            if (warnings.isEmpty()) appendLine("- No known conversion warnings.")
+            else warnings.forEach { appendLine("- $it") }
+            appendLine()
+            appendLine("This is a best-effort porter. Java and Bedrock resource-pack formats are not fully interchangeable.")
+        }.toByteArray(Charsets.UTF_8)
+
+        ZipOutputStream(output).use { out ->
+            bedrock.forEach { (name, bytes) ->
+                out.putNextEntry(ZipEntry(name))
+                out.write(bytes)
+                out.closeEntry()
+            }
+        }
+        return Result(packName, sourceVersion, textureCount, soundResult.first, languageCount, soundResult.second, warnings.toList())
+    }
+
+    private fun convertTextures(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        var converted = 0
         for ((path, bytes) in files) {
             val relative = path.removePrefix(root)
-            if (relative == "pack.png") {
-                bedrock["pack_icon.png"] = bytes
-                continue
-            }
             if (!relative.startsWith("assets/")) continue
             val parts = relative.split('/')
-            if (parts.size < 4) { skipped++; continue }
+            if (parts.size < 5 || parts[2] != "textures") continue
+            if (!parts.last().endsWith(".png", true)) continue
+
             val namespace = parts[1]
-            if (parts[2] != "textures") {
-                if (relative.endsWith(".mcmeta") || relative.endsWith(".json") || relative.endsWith(".properties")) {
-                    if (relative.contains("models/") || relative.contains("blockstates/") || relative.contains("shaders/")) {
-                        skipped++
-                    }
-                }
-                continue
-            }
-            val texturePath = parts.drop(3).joinToString("/")
-            if (!texturePath.endsWith(".png", true)) { skipped++; continue }
-            val category = parts.getOrNull(3) ?: ""
+            val category = parts[3]
             val tail = parts.drop(4).joinToString("/")
             val bedrockCategory = when (category) {
                 "block" -> "blocks"
@@ -94,52 +149,176 @@ object PackConverter {
                 "map" -> "map"
                 "painting" -> "painting"
                 "colormap" -> "colormap"
+                "misc" -> "misc"
+                "font" -> {
+                    warnings += "Texture files under textures/font were not mapped because Java font atlases are not a direct Bedrock font conversion."
+                    continue
+                }
                 else -> category
             }
             val target = if (namespace == "minecraft") {
-                "textures/$bedrockCategory/${if (tail.isBlank()) texturePath.substringAfterLast('/') else tail}"
+                "textures/$bedrockCategory/$tail"
             } else {
-                "textures/$namespace/$bedrockCategory/${if (tail.isBlank()) texturePath.substringAfterLast('/') else tail}"
+                "textures/$namespace/$bedrockCategory/$tail"
             }
-            bedrock[target] = bytes
-            textures++
-            val mcmetaPath = "$path.mcmeta"
-            if (files.containsKey(mcmetaPath)) {
-                warnings += "Animated texture metadata found for ${path.substringAfterLast('/')}; animation conversion is not yet enabled in this build."
+            if (bedrock.putIfAbsent(target, bytes) != null) {
+                warnings += "Texture path collision at $target; the first file was kept."
+            } else {
+                converted++
+            }
+        }
+        return converted
+    }
+
+    /**
+     * Copies Java OGG files and translates simple sounds.json events to
+     * Bedrock sounds/sound_definitions.json. Event aliases and complex Java
+     * sound semantics are intentionally reported, not guessed.
+     */
+    private fun convertSounds(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Pair<Int, Int> {
+        val soundFiles = files.keys.filter { it.startsWith("${root}assets/") && "/sounds/" in it && it.endsWith(".ogg", true) }
+        val mappedFiles = linkedMapOf<String, String>()
+        var copied = 0
+        for (path in soundFiles) {
+            val relative = path.removePrefix(root)
+            val parts = relative.split('/')
+            val soundIndex = parts.indexOf("sounds")
+            if (soundIndex < 0 || soundIndex + 1 >= parts.size) continue
+            val namespace = parts[1]
+            val relativeSound = parts.drop(soundIndex + 1).joinToString("/")
+            val withoutExtension = relativeSound.removeSuffix(".ogg")
+            val target = "sounds/${if (namespace == "minecraft") "" else "$namespace/"}$withoutExtension.ogg"
+            val bytes = files[path] ?: continue
+            if (bedrock.putIfAbsent(target, bytes) == null) {
+                mappedFiles["$namespace:$withoutExtension"] = target.removeSuffix(".ogg")
+                copied++
+            } else {
+                warnings += "Sound path collision at $target; the first file was kept."
             }
         }
 
-        if (textures == 0) warnings += "No PNG textures were found in a recognized Java assets/<namespace>/textures directory."
-        if (files.keys.any { it.contains("models/") || it.contains("blockstates/") }) warnings += "Java block/item models and blockstates need Bedrock geometry/render-controller equivalents; they were not converted."
-        if (files.keys.any { it.contains("sounds/") }) warnings += "Java sound assets and sounds.json were not converted to Bedrock sound definitions."
-        if (files.keys.any { it.contains("optifine/") || it.contains("citresewn/") }) warnings += "OptiFine/CIT features are not directly supported by this converter."
-
-        val packName = requestedName.trim().ifBlank { "Converted Java Pack" }.take(64)
-        bedrock["manifest.json"] = createManifest(packName, sourceVersion).toByteArray(Charsets.UTF_8)
-        bedrock["conversion_report.txt"] = buildString {
-            appendLine("Java2Bedrock Porter 0.1.0")
-            appendLine("Source pack format: $sourceVersion")
-            appendLine("Converted PNG textures: $textures")
-            appendLine("Skipped/unconverted files: $skipped")
-            appendLine("\nWarnings:")
-            if (warnings.isEmpty()) appendLine("- No known conversion warnings.")
-            else warnings.distinct().forEach { appendLine("- $it") }
-            appendLine("\nThis is a best-effort texture porter, not a complete Java pack emulator.")
-        }.toByteArray(Charsets.UTF_8)
-
-        ZipOutputStream(output).use { out ->
-            bedrock.forEach { (name, bytes) ->
-                out.putNextEntry(ZipEntry(name))
-                out.write(bytes)
-                out.closeEntry()
+        val definitions = JSONObject()
+        var skipped = 0
+        for ((path, bytes) in files) {
+            val relative = path.removePrefix(root)
+            if (!relative.startsWith("assets/") || !relative.endsWith("/sounds.json")) continue
+            val namespace = relative.removePrefix("assets/").substringBefore('/')
+            val source = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+            if (source == null) {
+                warnings += "Could not parse $relative; its sound events were skipped."
+                skipped++
+                continue
+            }
+            val keys = source.keys()
+            while (keys.hasNext()) {
+                val eventName = keys.next()
+                val event = source.optJSONObject(eventName) ?: continue
+                val sourceSounds = event.optJSONArray("sounds") ?: continue
+                val bedrockSounds = JSONArray()
+                for (i in 0 until sourceSounds.length()) {
+                    val item = sourceSounds.opt(i)
+                    val soundName = when (item) {
+                        is String -> item
+                        is JSONObject -> {
+                            if (item.optString("type", "file") != "file") {
+                                warnings += "Sound event $namespace:$eventName uses an event reference that was not converted."
+                                null
+                            } else item.optString("name").takeIf(String::isNotBlank)
+                        }
+                        else -> null
+                    } ?: continue
+                    val normalized = soundName.removeSuffix(".ogg")
+                    val mapped = mappedFiles["$namespace:$normalized"]
+                    if (mapped == null) {
+                        warnings += "Sound event $namespace:$eventName references missing or unsupported sound '$soundName'."
+                        continue
+                    }
+                    val sourceObject = item as? JSONObject
+                    val outputSound = JSONObject().put("name", mapped)
+                    if (sourceObject?.has("stream") == true) outputSound.put("stream", sourceObject.optBoolean("stream"))
+                    if (sourceObject?.has("weight") == true) outputSound.put("weight", sourceObject.optInt("weight", 1))
+                    if (sourceObject?.has("volume") == true) outputSound.put("volume", sourceObject.optDouble("volume", 1.0))
+                    bedrockSounds.put(outputSound)
+                    if (sourceObject?.has("pitch") == true || sourceObject?.has("attenuation_distance") == true) {
+                        warnings += "Some Java sound settings for $namespace:$eventName (such as pitch/attenuation) cannot be represented exactly in the generated Bedrock definition."
+                    }
+                }
+                if (bedrockSounds.length() > 0) {
+                    val eventId = if (namespace == "minecraft") eventName else "$namespace.$eventName"
+                    val category = event.optString("category", "sound").let {
+                        if (it in setOf("master", "music", "record", "weather", "hostile", "neutral", "player", "block", "ambient", "voice", "ui")) it else "sound"
+                    }
+                    definitions.put(eventId, JSONObject().put("category", category).put("sounds", bedrockSounds))
+                } else {
+                    skipped++
+                }
             }
         }
-        return Result(packName, sourceVersion, textures, skipped, warnings.distinct())
+        if (definitions.length() > 0) {
+            bedrock["sounds/sound_definitions.json"] = JSONObject()
+                .put("format_version", "1.14.0")
+                .put("sound_definitions", definitions)
+                .toString(2).toByteArray(Charsets.UTF_8)
+        }
+        return copied to skipped
+    }
+
+    /** Converts simple Java lang JSON dictionaries into Bedrock .lang files. */
+    private fun convertLanguages(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val translations = linkedMapOf<String, MutableMap<String, String>>()
+        var convertedFiles = 0
+        for ((path, bytes) in files) {
+            val relative = path.removePrefix(root)
+            if (!relative.startsWith("assets/") || "/lang/" !in relative || !relative.endsWith(".json", true)) continue
+            val parts = relative.split('/')
+            val langIndex = parts.indexOf("lang")
+            if (langIndex < 0 || langIndex + 1 >= parts.size) continue
+            val locale = parts.last().removeSuffix(".json")
+            val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+            if (json == null) {
+                warnings += "Could not parse language file $relative; it was skipped."
+                continue
+            }
+            val destination = translations.getOrPut(locale) { linkedMapOf() }
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val value = json.opt(key)
+                if (value is String) {
+                    if (destination.containsKey(key)) warnings += "Duplicate translation key '$key' in $locale; the later value was used."
+                    destination[key] = value
+                } else {
+                    warnings += "Non-string translation value '$key' in $relative was skipped."
+                }
+            }
+            convertedFiles++
+        }
+        for ((locale, entries) in translations) {
+            val content = entries.toSortedMap().entries.joinToString("\n") { (key, value) ->
+                "$key=${value.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "")}"
+            } + "\n"
+            bedrock["texts/$locale.lang"] = content.toByteArray(Charsets.UTF_8)
+        }
+        if (translations.isNotEmpty()) {
+            bedrock["texts/languages.json"] = JSONArray(translations.keys.sorted()).toString(2).toByteArray(Charsets.UTF_8)
+        }
+        return convertedFiles
     }
 
     private fun safePath(raw: String): String? {
-        val normalized = raw.replace('\\', '/')
-        if (normalized.startsWith('/') || normalized.split('/').any { it == ".." }) return null
+        val normalized = raw.replace('\\\\', '/')
+        if (normalized.startsWith('/') || normalized.matches(Regex("^[A-Za-z]:.*")) ||
+            normalized.split('/').any { it == ".." }) return null
         return normalized.removePrefix("./")
     }
 
@@ -147,47 +326,52 @@ object PackConverter {
         if (remaining <= 0) error("Pack exceeds the 256 MB extraction safety limit.")
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(8192)
-        var count: Int
-        while (read(buffer).also { count = it } != -1) {
+        while (true) {
+            val count = read(buffer)
+            if (count == -1) break
             if (out.size().toLong() + count > remaining) error("Pack exceeds the 256 MB extraction safety limit.")
             out.write(buffer, 0, count)
         }
         return out.toByteArray()
     }
 
-    private fun detectRoot(paths: Set<String>): String? {
-        if (paths.any { it.startsWith("assets/") }) return ""
-        val candidates = paths.mapNotNull { path ->
-            val index = path.indexOf("assets/")
-            if (index >= 0) path.substring(0, index) else null
+    private fun detectRoot(files: Map<String, ByteArray>): String? {
+        val candidates = linkedSetOf<String>()
+        candidates += ""
+        for (path in files.keys) {
+            val marker = path.indexOf("assets/")
+            if (marker >= 0) candidates += path.substring(0, marker)
         }
-        return candidates.firstOrNull()
+        return candidates.firstOrNull { prefix ->
+            files.containsKey("${prefix}pack.mcmeta") &&
+                files.keys.any { it.startsWith("${prefix}assets/") && it.removePrefix("${prefix}assets/").count { ch -> ch == '/' } >= 1 }
+        } ?: candidates.firstOrNull { prefix ->
+            files.keys.any { it.startsWith("${prefix}assets/") }
+        }
     }
 
     private fun detectPackFormat(meta: ByteArray?): String {
         if (meta == null) return "Unknown"
         return runCatching {
-            val root = JSONObject(meta.toString(Charsets.UTF_8))
-            root.optJSONObject("pack")?.opt("pack_format")?.toString() ?: "Unknown"
+            JSONObject(meta.toString(Charsets.UTF_8))
+                .optJSONObject("pack")?.opt("pack_format")?.toString() ?: "Unknown"
         }.getOrDefault("Unknown")
     }
 
     private fun createManifest(name: String, sourceVersion: String): String {
-        val headerUuid = UUID.randomUUID().toString()
-        val moduleUuid = UUID.randomUUID().toString()
         val description = "Best-effort Java resource pack conversion (source pack format: $sourceVersion)"
         return JSONObject().apply {
             put("format_version", 2)
             put("header", JSONObject().apply {
                 put("name", name)
                 put("description", description)
-                put("uuid", headerUuid)
+                put("uuid", UUID.randomUUID().toString())
                 put("version", JSONArray(listOf(1, 0, 0)))
                 put("min_engine_version", JSONArray(listOf(1, 20, 0)))
             })
             put("modules", JSONArray().put(JSONObject().apply {
                 put("type", "resources")
-                put("uuid", moduleUuid)
+                put("uuid", UUID.randomUUID().toString())
                 put("version", JSONArray(listOf(1, 0, 0)))
                 put("description", description)
             }))
