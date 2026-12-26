@@ -461,21 +461,21 @@ object PackConverter {
         for ((target, y) in crops) {
             if (bitmap.width < 200 || bitmap.height < y + 20) continue
             val crop = Bitmap.createBitmap(bitmap, 0, y, 200, 20)
-            bedrock[target] = encodePng(crop)
+            bedrock.putIfAbsent(target, encodePng(crop))
             crop.recycle()
             count++
         }
         if (bitmap.width >= 24 && bitmap.height >= 46) {
             val crop = Bitmap.createBitmap(bitmap, 0, 22, 24, 24)
-            bedrock["textures/ui/cell_image_invert.png"] = encodePng(crop)
+            bedrock.putIfAbsent("textures/ui/cell_image_invert.png", encodePng(crop))
             crop.recycle()
             count++
         }
         if (bitmap.width > 0 && bitmap.height > 0) {
             val crop = Bitmap.createBitmap(bitmap, 0, 0, 1, 1)
             val png = encodePng(crop)
-            bedrock["textures/ui/focus_border_selected.png"] = png
-            bedrock["textures/ui/focus_border_white.png"] = png
+            bedrock.putIfAbsent("textures/ui/focus_border_selected.png", png)
+            bedrock.putIfAbsent("textures/ui/focus_border_white.png", png)
             crop.recycle()
             count += 2
         }
