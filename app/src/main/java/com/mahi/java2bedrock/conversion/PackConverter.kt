@@ -763,9 +763,23 @@ object PackConverter {
             }
         }
 
-        // Shulker is a dedicated entry in chest_screen.json. Do not change normal chest screens.
-        if (!hasJavaTexture("shulker_box.png")) {
-            patchFallbackPanel("ui/chest_screen.json", "shulker_box_screen", "shulker_box_panel", "chest")
+        // Use the existing small-chest layout for shulker boxes. This keeps the
+        // native chest controls and avoids a separate shulker fallback panel.
+        runCatching {
+            val path = "ui/chest_screen.json"
+            val json = bedrock[path]?.let { JSONObject(it.toString(Charsets.UTF_8)) } ?: return@runCatching
+            val screen = json.optJSONObject("shulker_box_screen") ?: return@runCatching
+            val variables = screen.optJSONArray("variables") ?: return@runCatching
+            for (i in 0 until variables.length()) {
+                val variable = variables.optJSONObject(i) ?: continue
+                if (variable.optString("requires") == "$" + "desktop_screen") {
+                    variable.put("$" + "screen_content", "packs_java.small_chest_panel")
+                } else if (variable.optString("requires") == "$" + "pocket_screen") {
+                    variable.put("$" + "screen_content", "pocket_containers.small_chest_panel")
+                }
+            }
+            bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
+            warnings += "Shulker boxes reuse the existing small-chest screen layout; no separate shulker fallback panel is generated."
         }
 
         // Brewing has a dedicated layout so its fuel slot, ingredient and bottles retain
