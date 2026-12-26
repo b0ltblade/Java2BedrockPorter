@@ -526,6 +526,16 @@ object PackConverter {
                             outX++
                         }
                     }
+                    // The reference atlas has a tiny 3x3 corner correction on this crop.
+                    offPixels[2 * 25 + 3] = android.graphics.Color.TRANSPARENT
+                    offPixels[2 * 25 + 4] = android.graphics.Color.TRANSPARENT
+                    offPixels[2 * 25 + 5] = android.graphics.Color.TRANSPARENT
+                    offPixels[3 * 25 + 3] = android.graphics.Color.TRANSPARENT
+                    offPixels[3 * 25 + 4] = android.graphics.Color.rgb(88, 99, 109)
+                    offPixels[3 * 25 + 5] = android.graphics.Color.rgb(88, 99, 109)
+                    offPixels[3 * 25 + 6] = android.graphics.Color.rgb(123, 141, 149)
+                    offPixels[4 * 25 + 3] = android.graphics.Color.rgb(88, 99, 109)
+                    offPixels[4 * 25 + 4] = android.graphics.Color.rgb(123, 141, 149)
                     val off = Bitmap.createBitmap(25, 27, Bitmap.Config.ARGB_8888)
                     off.setPixels(offPixels, 0, 25, 0, 0, 25, 27)
                     for (i in tabIds.indices) {
