@@ -630,7 +630,7 @@ object PackConverter {
         if (value is JSONArray) {
             val cleaned = JSONArray()
             for (i in 0 until value.length()) {
-                val child = pruneJsonTextures(value.opt(i), bedrock, missingVariables)
+                val child = pruneJsonTextures(value.opt(i), availableTextures, missingVariables)
                 if (child != null) cleaned.put(child)
             }
             return cleaned
