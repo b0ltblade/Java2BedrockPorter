@@ -549,13 +549,16 @@ object PackConverter {
             val brewing = BitmapFactory.decodeByteArray(brewingBytes, 0, brewingBytes.size)
             if (brewing != null) {
                 if (brewing.width >= 197 && brewing.height >= 33) {
+                    val arrow = Bitmap.createBitmap(brewing, 176, 0, 9, 28)
+                    bedrock.putIfAbsent("textures/gui/newgui/brewing_arrow.png", encodePng(arrow))
+                    arrow.recycle()
                     val bubbles = Bitmap.createBitmap(brewing, 185, 0, 12, 29)
                     bedrock.putIfAbsent("textures/gui/newgui/brewing_bubbles.png", encodePng(bubbles))
                     bubbles.recycle()
-                    val fuel = Bitmap.createBitmap(brewing, 176, 29, 18, 4)
+                    val fuel = Bitmap.createBitmap(brewing, 185, 29, 18, 4)
                     bedrock.putIfAbsent("textures/gui/newgui/brewing_fuel.png", encodePng(fuel))
                     fuel.recycle()
-                    count += 2
+                    count += 3
                 }
                 brewing.recycle()
             }
