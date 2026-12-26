@@ -90,6 +90,9 @@ object PackConverter {
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         applyContainerFamilyAliases(bedrock)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        // Use the reference pack's minimal native-screen overrides only when the
+        // Java pack does not provide that container's background.
+        applyReferenceFallbackScreens(files, root, bedrock, warnings)
         applyReferenceContainerPatches(bedrock)
         val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
@@ -589,6 +592,97 @@ object PackConverter {
         }
 
         return count
+    }
+
+    /**
+     * Mirrors the reference pack's fallback strategy: when a Java container
+     * background is absent, remove only our custom screen-content variable
+     * override and leave Bedrock's native screen/control tree in place. Then
+     * add the same small panel-property overrides used by the reference pack.
+     *
+     * Screens with a Java background are deliberately left untouched.
+     */
+    private fun applyReferenceFallbackScreens(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ) {
+        fun hasJavaTexture(fileName: String): Boolean =
+            files.containsKey("${root}assets/minecraft/textures/gui/container/$fileName")
+
+        fun patch(
+            screenPath: String,
+            removeScreenDefinition: String,
+            nativePanelDefinition: String,
+            namespace: String
+        ) {
+            val bytes = bedrock[screenPath] ?: return
+            val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: return
+            // The reference pack lets Bedrock own the screen's upper controls,
+            // title, inventory and input routing. Do not keep our custom
+            // $screen_content replacement for fallback-only containers.
+            json.remove(removeScreenDefinition)
+            val panel = JSONObject()
+                .put("$" + "dialog_background", "packs_java.fallback_panel")
+                .put("$" + "background_images", "packs_java.fallback_cell")
+            json.put(nativePanelDefinition, panel)
+            json.put("namespace", namespace)
+            bedrock[screenPath] = json.toString(2).toByteArray(Charsets.UTF_8)
+            warnings += "No Java container background for $namespace; the reference-style fallback panel/slots were applied while retaining Bedrock's native screen controls."
+        }
+
+        if (!hasJavaTexture("cartography_table.png")) {
+            patch("ui/cartography_screen.json", "cartography_screen", "cartography_panel", "cartography")
+        }
+        if (!hasJavaTexture("smithing.png")) {
+            patch("ui/smithing_table_screen.json", "smithing_table_screen", "smithing_table_panel", "smithing_table")
+        }
+        if (!hasJavaTexture("grindstone.png")) {
+            patch("ui/grindstone_screen.json", "grindstone_screen", "grindstone_panel", "grindstone")
+        }
+        if (!hasJavaTexture("loom.png")) {
+            // The support file already contains the reference pack's right-panel,
+            // material-slot and center-fold fallback definitions. Remove only
+            // the custom screen-content replacement.
+            val path = "ui/loom_screen.json"
+            val bytes = bedrock[path]
+            if (bytes != null) {
+                val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+                if (json != null) {
+                    json.remove("loom_screen")
+                    bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
+                    warnings += "No Java container background for loom; reference-style panel/slot fallbacks were retained with Bedrock's native screen controls."
+                }
+            }
+        }
+        if (!hasJavaTexture("stonecutter.png")) {
+            val path = "ui/stonecutter_screen.json"
+            val bytes = bedrock[path]
+            if (bytes != null) {
+                val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+                if (json != null) {
+                    json.remove("stonecutter_screen")
+                    bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
+                    warnings += "No Java container background for stonecutter; reference-style panel/slot fallbacks were retained with Bedrock's native screen controls."
+                }
+            }
+        }
+        if (!hasJavaTexture("crafter.png")) {
+            val path = "ui/redstone_screen.json"
+            val bytes = bedrock[path]
+            if (bytes != null) {
+                val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+                if (json != null) {
+                    json.remove("crafter_screen")
+                    json.put("panel_crafter", JSONObject()
+                        .put("$" + "dialog_background", "packs_java.fallback_panel")
+                        .put("$" + "background_images", "packs_java.fallback_cell"))
+                    bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
+                    warnings += "No Java container background for crafter; the reference-style fallback panel/slots were applied while preserving other redstone screen definitions."
+                }
+            }
+        }
     }
 
     /** Bundles generic panel/slot art so absent Java container textures do not need a fallback ZIP. */
