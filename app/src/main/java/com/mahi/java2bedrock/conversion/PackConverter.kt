@@ -630,7 +630,9 @@ object PackConverter {
             "stonecutter_screen.json" to listOf("stonecutter", "crafting_table"),
             "trade_2_screen.json" to listOf("villager")
         )
-        val jsonPaths = bedrock.keys.filter { it.startsWith("ui/") && it.endsWith(".json") }
+        val jsonPaths = bedrock.keys.filter { path ->
+            path == "ui/container.json" || requiredBackgrounds.containsKey(path.substringAfterLast('/'))
+        }
         for (path in jsonPaths) {
             val name = path.substringAfterLast('/')
             val candidates = requiredBackgrounds[name]
