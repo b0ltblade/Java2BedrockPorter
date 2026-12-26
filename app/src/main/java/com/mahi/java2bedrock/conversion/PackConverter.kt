@@ -514,7 +514,7 @@ object PackConverter {
                 // Java 1.8.9's villager canvas is 256px wide; the Bedrock layout reserves
                 // a slightly wider trade panel, so preserve the full source and scale it.
                 val sourceCrop = Bitmap.createBitmap(bitmap, 0, 0, 256, height)
-                val scaled = Bitmap.createScaledBitmap(sourceCrop, width, height, true)
+                val scaled = Bitmap.createScaledBitmap(sourceCrop, width, height, false)
                 bedrock["textures/gui/newgui/$targetName"] = encodePng(scaled)
                 scaled.recycle()
                 sourceCrop.recycle()
@@ -621,12 +621,12 @@ object PackConverter {
             if (villager != null) {
                 if (villager.width >= 104 && villager.height >= 67) {
                     val arrowCrop = Bitmap.createBitmap(villager, 89, 26, 15, 9)
-                    val arrow = Bitmap.createScaledBitmap(arrowCrop, 10, 9, true)
+                    val arrow = Bitmap.createScaledBitmap(arrowCrop, 10, 9, false)
                     bedrock.putIfAbsent("textures/gui/newgui/villager_arrow.png", encodePng(arrow))
                     arrow.recycle()
                     arrowCrop.recycle()
                     val outCrop = Bitmap.createBitmap(villager, 89, 58, 15, 9)
-                    val outArrow = Bitmap.createScaledBitmap(outCrop, 10, 9, true)
+                    val outArrow = Bitmap.createScaledBitmap(outCrop, 10, 9, false)
                     bedrock.putIfAbsent("textures/gui/newgui/villager_arrow_out.png", encodePng(outArrow))
                     outArrow.recycle()
                     outCrop.recycle()
@@ -646,12 +646,12 @@ object PackConverter {
                 for (i in tabIds.indices) {
                     if (tabs.width >= tabX[i] + 27 && tabs.height >= 98) {
                         val offCrop = Bitmap.createBitmap(tabs, tabX[i], 0, 27, 32)
-                        val off = Bitmap.createScaledBitmap(offCrop, 25, 27, true)
+                        val off = Bitmap.createScaledBitmap(offCrop, 25, 27, false)
                         bedrock.putIfAbsent("textures/gui/newgui/creative_tab_${tabIds[i]}.png", encodePng(off))
                         off.recycle()
                         offCrop.recycle()
                         val onCrop = Bitmap.createBitmap(tabs, tabX[i], 66, 27, 32)
-                        val on = Bitmap.createScaledBitmap(onCrop, 25, 27, true)
+                        val on = Bitmap.createScaledBitmap(onCrop, 25, 27, false)
                         bedrock.putIfAbsent("textures/gui/newgui/creative_tab_${tabIds[i]}_on.png", encodePng(on))
                         on.recycle()
                         onCrop.recycle()
@@ -660,7 +660,7 @@ object PackConverter {
                 }
                 if (tabs.width >= 246 && tabs.height >= 15) {
                     val scrollerCrop = Bitmap.createBitmap(tabs, 236, 0, 10, 15)
-                    val scroller = Bitmap.createScaledBitmap(scrollerCrop, 12, 15, true)
+                    val scroller = Bitmap.createScaledBitmap(scrollerCrop, 12, 15, false)
                     bedrock.putIfAbsent("textures/gui/newgui/creative_scroller.png", encodePng(scroller))
                     scroller.recycle()
                     scrollerCrop.recycle()
