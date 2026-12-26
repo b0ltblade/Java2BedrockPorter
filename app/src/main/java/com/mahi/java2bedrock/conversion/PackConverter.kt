@@ -791,8 +791,7 @@ object PackConverter {
                 val child = value.opt(key)
                 val dollar = 36.toChar().toString()
                 val isPrimaryScreenReference = key == dollar + "screen_content" ||
-                    (key.startsWith(dollar + "packs_java_") && key.endsWith("_bg")) ||
-                    key == dollar + "dialog_background"
+                    (key.startsWith(dollar + "packs_java_") && key.endsWith("_bg"))
                 if (isPrimaryScreenReference && child is String && child.startsWith("packs_java.") &&
                     child.removePrefix("packs_java.") in missingDefinitions) return true
                 if (referencesMissingDefinition(child, missingDefinitions)) return true
