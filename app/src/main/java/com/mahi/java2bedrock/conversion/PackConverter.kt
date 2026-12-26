@@ -609,7 +609,7 @@ object PackConverter {
         warnings: MutableSet<String>
     ) {
         fun hasJavaTexture(fileName: String): Boolean =
-            files.containsKey("${root}assets/minecraft/textures/gui/container/$fileName")
+            bedrock.containsKey("textures/gui/newgui/${fileName.removeSuffix(".png")}.png")
 
         fun patch(
             screenPath: String,
