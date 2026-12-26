@@ -618,7 +618,7 @@ object PackConverter {
                     missingVariables += key.drop(1).substringBefore("|")
                     value.remove(key)
                 } else if (child is String && key == "texture" && child.startsWith("textures/") &&
-                    !texturePathExists(child, bedrock)) {
+                    !texturePathExists(child, availableTextures)) {
                     value.remove(key)
                 } else {
                     val cleaned = pruneJsonTextures(child, availableTextures, missingVariables)
@@ -691,7 +691,7 @@ object PackConverter {
             val json = runCatching { JSONObject(containerBytes.toString(Charsets.UTF_8)) }.getOrNull()
             if (json == null) warnings += "Could not validate ui/container.json; it was left unchanged."
             else {
-                val cleaned = pruneJsonTextures(json, bedrock, missingVariables) as? JSONObject ?: json
+                val cleaned = pruneJsonTextures(json, availableTextures, missingVariables) as? JSONObject ?: json
                 bedrock["ui/container.json"] = cleaned.toString(2).toByteArray(Charsets.UTF_8)
             }
         }
