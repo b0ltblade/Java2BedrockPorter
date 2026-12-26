@@ -337,10 +337,11 @@ object PackConverter {
             while (entry != null) {
                 if (!entry.isDirectory) {
                     val path = safePath(entry.name)
+                    // The curated archive contains exact-path UI references from
+                    // Porting stuff.zip. Block textures are deliberately never fallback assets.
                     val allowed = path != null && (
                         path.startsWith("textures/ui/") ||
-                        path.startsWith("textures/gui/newgui/") ||
-                        path.startsWith("textures/blocks/")
+                        path.startsWith("textures/gui/newgui/")
                     )
                     if (allowed && path !in bedrock) {
                         val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
