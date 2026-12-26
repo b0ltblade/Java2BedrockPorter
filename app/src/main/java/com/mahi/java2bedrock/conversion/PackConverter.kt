@@ -586,7 +586,7 @@ object PackConverter {
         if (value is JSONObject) {
             if (value.optString("type") == "image") {
                 val texture = value.optString("texture")
-                if (texture.startsWith("\\$") && texture.removePrefix("\\$") in missingVariables) return null
+                if (texture.startsWith('$') && texture.drop(1) in missingVariables) return null
                 if (texture.startsWith("textures/") && !texturePathExists(texture, bedrock)) return null
             }
             val keys = mutableListOf<String>()
@@ -594,10 +594,10 @@ object PackConverter {
             while (iterator.hasNext()) keys += iterator.next()
             for (key in keys) {
                 val child = value.opt(key)
-                if (child is String && key.startsWith("\\$") &&
+                if (child is String && key.startsWith('$') &&
                     (child.startsWith("textures/gui/") || child.startsWith("textures/ui/")) &&
                     !texturePathExists(child, bedrock)) {
-                    missingVariables += key.substringAfter("\\$").substringBefore("|")
+                    missingVariables += key.drop(1).substringBefore("|")
                     value.remove(key)
                 } else if (child is String && key == "texture" && child.startsWith("textures/") &&
                     !texturePathExists(child, bedrock)) {
