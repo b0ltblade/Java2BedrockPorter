@@ -801,8 +801,9 @@ object PackConverter {
         val refreshedContainer = runCatching {
             JSONObject(containerJson.toString())
         }.getOrNull() ?: containerJson
-        val textureCleaned = pruneJsonTextures(refreshedContainer, availableTextures, missingVariables) as? JSONObject ?: refreshedContainer
-        val definitionCleaned = pruneMissingDefinitions(textureCleaned, missingDefinitions) as? JSONObject ?: textureCleaned
+        val firstTexturePass = pruneJsonTextures(refreshedContainer, availableTextures, missingVariables) as? JSONObject ?: refreshedContainer
+        val secondTexturePass = pruneJsonTextures(firstTexturePass, availableTextures, missingVariables) as? JSONObject ?: firstTexturePass
+        val definitionCleaned = pruneMissingDefinitions(secondTexturePass, missingDefinitions) as? JSONObject ?: secondTexturePass
         bedrock["ui/container.json"] = definitionCleaned.toString(2).toByteArray(Charsets.UTF_8)
     }
 
