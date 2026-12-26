@@ -510,6 +510,18 @@ object PackConverter {
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
             val width = dimensions.first
             val height = dimensions.second
+            if (sourceName == "villager.png" && bitmap.width >= 256 && bitmap.height >= height) {
+                // Java 1.8.9's villager canvas is 256px wide; the Bedrock layout reserves
+                // a slightly wider trade panel, so preserve the full source and scale it.
+                val sourceCrop = Bitmap.createBitmap(bitmap, 0, 0, 256, height)
+                val scaled = Bitmap.createScaledBitmap(sourceCrop, width, height, true)
+                bedrock["textures/gui/newgui/$targetName"] = encodePng(scaled)
+                scaled.recycle()
+                sourceCrop.recycle()
+                bitmap.recycle()
+                count++
+                continue
+            }
             if (bitmap.width < width || bitmap.height < height) {
                 warnings += "Container texture $sourceName is smaller than the manual-port canvas $width x $height; it was skipped."
                 bitmap.recycle()
@@ -602,6 +614,28 @@ object PackConverter {
                 brewing.recycle()
             }
         }
+        // The two Java 1.8.9 villager trade arrows are atlas sprites, not separate files.
+        val villagerBytes = files[prefix + "villager.png"]
+        if (villagerBytes != null) {
+            val villager = BitmapFactory.decodeByteArray(villagerBytes, 0, villagerBytes.size)
+            if (villager != null) {
+                if (villager.width >= 104 && villager.height >= 67) {
+                    val arrowCrop = Bitmap.createBitmap(villager, 89, 26, 15, 9)
+                    val arrow = Bitmap.createScaledBitmap(arrowCrop, 10, 9, true)
+                    bedrock.putIfAbsent("textures/gui/newgui/villager_arrow.png", encodePng(arrow))
+                    arrow.recycle()
+                    arrowCrop.recycle()
+                    val outCrop = Bitmap.createBitmap(villager, 89, 58, 15, 9)
+                    val outArrow = Bitmap.createScaledBitmap(outCrop, 10, 9, true)
+                    bedrock.putIfAbsent("textures/gui/newgui/villager_arrow_out.png", encodePng(outArrow))
+                    outArrow.recycle()
+                    outCrop.recycle()
+                    count += 2
+                }
+                villager.recycle()
+            }
+        }
+
         // Creative inventory pieces are separate regions in Java 1.8.9's GUI atlases.
         val tabsBytes = files[prefix + "creative_inventory/tabs.png"]
         if (tabsBytes != null) {
