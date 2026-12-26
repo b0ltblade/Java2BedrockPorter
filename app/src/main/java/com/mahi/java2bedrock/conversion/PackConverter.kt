@@ -308,6 +308,22 @@ object PackConverter {
             bitmap.recycle()
         }
 
+        // Reuse Java-derived family canvases when a specialized screen is absent.
+        val javaFamilyAliases = mapOf(
+            "textures/gui/newgui/blast_furnace.png" to "textures/gui/newgui/furnace.png",
+            "textures/gui/newgui/smoker.png" to "textures/gui/newgui/furnace.png",
+            "textures/gui/newgui/smithing.png" to "textures/gui/newgui/anvil.png"
+        )
+        for ((target, source) in javaFamilyAliases) {
+            if (target !in bedrock) {
+                val bytes = bedrock[source]
+                if (bytes != null) {
+                    bedrock[target] = bytes
+                    copied++
+                }
+            }
+        }
+
         // generic_54 is the shared chest-family canvas. It supplies both chest sizes.
         val generic = sourceContainers["generic_54.png"]
         if (generic != null) {
