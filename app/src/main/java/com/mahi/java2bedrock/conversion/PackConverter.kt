@@ -744,12 +744,15 @@ object PackConverter {
     private fun pruneJsonTextures(
         value: Any?,
         availableTextures: Set<String>,
-        missingVariables: MutableSet<String>
+        missingVariables: MutableSet<String>,
+        availableVariables: MutableSet<String>
     ): Any? {
         if (value is JSONObject) {
             if (value.optString("type") == "image") {
                 val texture = value.optString("texture")
-                if (texture.startsWith('$') && texture.drop(1) in missingVariables) return null
+                val variableName = if (texture.startsWith('$')) texture.drop(1) else ""
+                if (variableName.isNotBlank() && variableName in missingVariables &&
+                    variableName !in availableVariables) return null
                 if (texture.startsWith("textures/") && !texturePathExists(texture, availableTextures)) return null
             }
             val keys = mutableListOf<String>()
@@ -758,15 +761,19 @@ object PackConverter {
             for (key in keys) {
                 val child = value.opt(key)
                 if (child is String && key.startsWith('$') &&
-                    (child.startsWith("textures/gui/") || child.startsWith("textures/ui/")) &&
-                    !texturePathExists(child, availableTextures)) {
-                    missingVariables += key.drop(1).substringBefore("|")
-                    value.remove(key)
+                    (child.startsWith("textures/gui/") || child.startsWith("textures/ui/"))) {
+                    val variableName = key.drop(1).substringBefore("|")
+                    if (texturePathExists(child, availableTextures)) {
+                        availableVariables += variableName
+                    } else {
+                        missingVariables += variableName
+                        value.remove(key)
+                    }
                 } else if (child is String && key == "texture" && child.startsWith("textures/") &&
                     !texturePathExists(child, availableTextures)) {
                     value.remove(key)
                 } else {
-                    val cleaned = pruneJsonTextures(child, availableTextures, missingVariables)
+                    val cleaned = pruneJsonTextures(child, availableTextures, missingVariables, availableVariables)
                     if (cleaned == null) value.remove(key) else if (cleaned !== child) value.put(key, cleaned)
                 }
             }
@@ -775,7 +782,7 @@ object PackConverter {
         if (value is JSONArray) {
             val cleaned = JSONArray()
             for (i in 0 until value.length()) {
-                val child = pruneJsonTextures(value.opt(i), availableTextures, missingVariables)
+                val child = pruneJsonTextures(value.opt(i), availableTextures, missingVariables, availableVariables)
                 if (child != null) cleaned.put(child)
             }
             return cleaned
@@ -873,7 +880,6 @@ object PackConverter {
         }
 
         val missingDefinitions = linkedSetOf<String>()
-        // First remove top-level image definitions whose actual texture is unavailable.
         val containerKeys = mutableListOf<String>()
         val containerIterator = containerJson.keys()
         while (containerIterator.hasNext()) containerKeys += containerIterator.next()
@@ -888,7 +894,6 @@ object PackConverter {
             }
         }
 
-        // Then remove full panel definitions whose required dialog canvas is missing.
         val panelKeys = mutableListOf<String>()
         val panelIterator = containerJson.keys()
         while (panelIterator.hasNext()) panelKeys += panelIterator.next()
@@ -901,6 +906,7 @@ object PackConverter {
         }
 
         val missingVariables = linkedSetOf<String>()
+        val availableVariables = linkedSetOf<String>()
         val screenPaths = bedrock.keys.filter { path ->
             path.startsWith("ui/") && path.substringAfterLast('/').endsWith("_screen.json")
         }
@@ -911,7 +917,7 @@ object PackConverter {
                 warnings += "Could not validate $path; it was left unchanged."
                 continue
             }
-            val textureCleaned = pruneJsonTextures(json, availableTextures, missingVariables) as? JSONObject ?: json
+            val textureCleaned = pruneJsonTextures(json, availableTextures, missingVariables, availableVariables) as? JSONObject ?: json
             val definitionCleaned = pruneMissingDefinitions(textureCleaned, missingDefinitions) as? JSONObject
             if (definitionCleaned == null || definitionCleaned.length() <= 1) {
                 bedrock.remove(path)
@@ -921,12 +927,15 @@ object PackConverter {
             }
         }
 
-        // Finally prune optional variable-backed controls from the shared container file.
+        // A valid Java/fallback override wins over a missing default variant of the same variable.
+        missingVariables.removeAll(availableVariables)
+
         val refreshedContainer = runCatching {
             JSONObject(containerJson.toString())
         }.getOrNull() ?: containerJson
-        val firstTexturePass = pruneJsonTextures(refreshedContainer, availableTextures, missingVariables) as? JSONObject ?: refreshedContainer
-        val secondTexturePass = pruneJsonTextures(firstTexturePass, availableTextures, missingVariables) as? JSONObject ?: firstTexturePass
+        val firstTexturePass = pruneJsonTextures(refreshedContainer, availableTextures, missingVariables, availableVariables) as? JSONObject ?: refreshedContainer
+        missingVariables.removeAll(availableVariables)
+        val secondTexturePass = pruneJsonTextures(firstTexturePass, availableTextures, missingVariables, availableVariables) as? JSONObject ?: firstTexturePass
         val definitionCleaned = pruneMissingDefinitions(secondTexturePass, missingDefinitions) as? JSONObject ?: secondTexturePass
         bedrock["ui/container.json"] = definitionCleaned.toString(2).toByteArray(Charsets.UTF_8)
     }
