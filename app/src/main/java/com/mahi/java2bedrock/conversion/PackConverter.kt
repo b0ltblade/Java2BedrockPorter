@@ -88,10 +88,12 @@ object PackConverter {
         val armorCount = convertArmor(files, root, bedrock, warnings)
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         val containerFallbackCount = applyContainerFallback(containerFallbackZip, bedrock, warnings)
+        // Only Java-derived and dedicated-fallback textures can satisfy container references.
+        val availableContainerTextures = bedrock.keys.toSet()
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        pruneContainerUiJson(bedrock, warnings)
+        pruneContainerUiJson(bedrock, warnings, availableContainerTextures)
         val uiAssetCount = containerUiCount + containerFallbackCount + portingUiCount + widgetUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
@@ -589,21 +591,21 @@ object PackConverter {
         return output.toByteArray()
     }
 
-    private fun texturePathExists(reference: String, bedrock: Map<String, ByteArray>): Boolean {
+    private fun texturePathExists(reference: String, availableTextures: Set<String>): Boolean {
         val normalized = reference.removePrefix("textures/").removeSuffix(".png")
-        return "textures/$normalized.png" in bedrock
+        return "textures/$normalized.png" in availableTextures
     }
 
     private fun pruneJsonTextures(
         value: Any?,
-        bedrock: Map<String, ByteArray>,
+        availableTextures: Set<String>,
         missingVariables: MutableSet<String>
     ): Any? {
         if (value is JSONObject) {
             if (value.optString("type") == "image") {
                 val texture = value.optString("texture")
                 if (texture.startsWith('$') && texture.drop(1) in missingVariables) return null
-                if (texture.startsWith("textures/") && !texturePathExists(texture, bedrock)) return null
+                if (texture.startsWith("textures/") && !texturePathExists(texture, availableTextures)) return null
             }
             val keys = mutableListOf<String>()
             val iterator = value.keys()
@@ -612,14 +614,14 @@ object PackConverter {
                 val child = value.opt(key)
                 if (child is String && key.startsWith('$') &&
                     (child.startsWith("textures/gui/") || child.startsWith("textures/ui/")) &&
-                    !texturePathExists(child, bedrock)) {
+                    !texturePathExists(child, availableTextures)) {
                     missingVariables += key.drop(1).substringBefore("|")
                     value.remove(key)
                 } else if (child is String && key == "texture" && child.startsWith("textures/") &&
                     !texturePathExists(child, bedrock)) {
                     value.remove(key)
                 } else {
-                    val cleaned = pruneJsonTextures(child, bedrock, missingVariables)
+                    val cleaned = pruneJsonTextures(child, availableTextures, missingVariables)
                     if (cleaned == null) value.remove(key) else if (cleaned !== child) value.put(key, cleaned)
                 }
             }
@@ -641,7 +643,7 @@ object PackConverter {
      * required canvas is unavailable; missing optional image elements are removed
      * individually so the rest of the screen remains usable.
      */
-    private fun pruneContainerUiJson(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>) {
+    private fun pruneContainerUiJson(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>, availableTextures: Set<String>) {
         val requiredBackgrounds = mapOf(
             "anvil_screen.json" to listOf("anvil"),
             "beacon_screen.json" to listOf("beacon"),
@@ -667,7 +669,7 @@ object PackConverter {
         for (path in screenPaths) {
             val name = path.substringAfterLast('/')
             val candidates = requiredBackgrounds[name] ?: continue
-            if (candidates.none { texturePathExists("textures/gui/newgui/$it", bedrock) }) {
+            if (candidates.none { texturePathExists("textures/gui/newgui/$it", availableTextures) }) {
                 bedrock.remove(path)
                 warnings += "Removed ui/$name because neither Java extraction nor container_fallback.zip supplied a compatible container background."
                 continue
@@ -678,7 +680,7 @@ object PackConverter {
                 warnings += "Could not validate $path; it was left unchanged."
                 continue
             }
-            val cleaned = pruneJsonTextures(json, bedrock, missingVariables) as? JSONObject ?: json
+            val cleaned = pruneJsonTextures(json, availableTextures, missingVariables) as? JSONObject ?: json
             bedrock[path] = cleaned.toString(2).toByteArray(Charsets.UTF_8)
         }
 
