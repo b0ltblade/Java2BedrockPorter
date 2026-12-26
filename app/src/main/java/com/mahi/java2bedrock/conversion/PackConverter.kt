@@ -638,64 +638,150 @@ object PackConverter {
         return value
     }
 
-    /**
-     * Prunes only container UI definitions. A screen is removed only when its
-     * required canvas is unavailable; missing optional image elements are removed
-     * individually so the rest of the screen remains usable.
-     */
-    private fun pruneContainerUiJson(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>, availableTextures: Set<String>) {
-        val requiredBackgrounds = mapOf(
-            "anvil_screen.json" to listOf("anvil"),
-            "beacon_screen.json" to listOf("beacon"),
-            "blast_furnace_screen.json" to listOf("blast_furnace", "furnace"),
-            "brewing_stand_screen.json" to listOf("brewing_stand"),
-            "cartography_screen.json" to listOf("cartography_table"),
-            "chest_screen.json" to listOf("small_chest", "large_chest"),
-            "enchanting_screen.json" to listOf("enchanting_table"),
-            "furnace_screen.json" to listOf("furnace"),
-            "grindstone_screen.json" to listOf("grindstone"),
-            "horse_screen.json" to listOf("horse"),
-            "inventory_screen.json" to listOf("inventory"),
-            "loom_screen.json" to listOf("loom"),
-            "smithing_table_screen.json" to listOf("smithing", "anvil"),
-            "smoker_screen.json" to listOf("smoker", "furnace"),
-            "stonecutter_screen.json" to listOf("stonecutter"),
-            "trade_2_screen.json" to listOf("villager")
-        )
-        val screenPaths = bedrock.keys.filter { path ->
-            path.startsWith("ui/") && requiredBackgrounds.containsKey(path.substringAfterLast('/'))
-        }
-        val missingVariables = linkedSetOf<String>()
-        for (path in screenPaths) {
-            val name = path.substringAfterLast('/')
-            val candidates = requiredBackgrounds[name] ?: continue
-            if (candidates.none { texturePathExists("textures/gui/newgui/$it", availableTextures) }) {
-                bedrock.remove(path)
-                warnings += "Removed ui/$name because neither Java extraction nor container_fallback.zip supplied a compatible container background."
-                continue
+    private fun referencesMissingDefinition(value: Any?, missingDefinitions: Set<String>): Boolean {
+        if (value is JSONObject) {
+            val iterator = value.keys()
+            while (iterator.hasNext()) {
+                val key = iterator.next()
+                val child = value.opt(key)
+                if (child is String && child.startsWith("packs_java.") &&
+                    child.removePrefix("packs_java.") in missingDefinitions) return true
+                if (referencesMissingDefinition(child, missingDefinitions)) return true
             }
-            val screenBytes = bedrock[path] ?: continue
-            val json = runCatching { JSONObject(screenBytes.toString(Charsets.UTF_8)) }.getOrNull()
+        } else if (value is JSONArray) {
+            for (i in 0 until value.length()) {
+                if (referencesMissingDefinition(value.opt(i), missingDefinitions)) return true
+            }
+        }
+        return false
+    }
+
+    private fun hasMissingDialogBackground(value: Any?, missingDefinitions: Set<String>): Boolean {
+        if (value is JSONObject) {
+            val dialog = value.optString("$dialog_background")
+            if (dialog.startsWith("packs_java.") &&
+                dialog.removePrefix("packs_java.") in missingDefinitions) return true
+            val iterator = value.keys()
+            while (iterator.hasNext()) {
+                if (hasMissingDialogBackground(value.opt(iterator.next()), missingDefinitions)) return true
+            }
+        } else if (value is JSONArray) {
+            for (i in 0 until value.length()) {
+                if (hasMissingDialogBackground(value.opt(i), missingDefinitions)) return true
+            }
+        }
+        return false
+    }
+
+    private fun pruneMissingDefinitions(value: Any?, missingDefinitions: Set<String>): Any? {
+        if (value is JSONObject) {
+            // A screen definition whose panel/background is missing must be removed as
+            // a unit, allowing Bedrock to route that container to its native screen.
+            if (value.has("variables") && referencesMissingDefinition(value, missingDefinitions)) return null
+            val keys = mutableListOf<String>()
+            val iterator = value.keys()
+            while (iterator.hasNext()) keys += iterator.next()
+            for (key in keys) {
+                val child = value.opt(key)
+                if (child is String && child.startsWith("packs_java.") &&
+                    child.removePrefix("packs_java.") in missingDefinitions) {
+                    value.remove(key)
+                } else {
+                    val cleaned = pruneMissingDefinitions(child, missingDefinitions)
+                    if (cleaned == null) value.remove(key) else if (cleaned !== child) value.put(key, cleaned)
+                }
+            }
+            if (value.length() == 0) return null
+            return value
+        }
+        if (value is JSONArray) {
+            val cleaned = JSONArray()
+            for (i in 0 until value.length()) {
+                val child = pruneMissingDefinitions(value.opt(i), missingDefinitions)
+                if (child != null) cleaned.put(child)
+            }
+            return cleaned
+        }
+        return value
+    }
+
+    /**
+     * Checks only Java-derived and container_fallback.zip textures. Missing
+     * background definitions remove their container panel and the matching screen
+     * section; missing optional images/variables are pruned individually.
+     */
+    private fun pruneContainerUiJson(
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>,
+        availableTextures: Set<String>
+    ) {
+        val containerBytes = bedrock["ui/container.json"]
+        val containerJson = containerBytes?.let {
+            runCatching { JSONObject(it.toString(Charsets.UTF_8)) }.getOrNull()
+        }
+        if (containerJson == null) {
+            warnings += "Could not validate ui/container.json; container reference pruning was skipped."
+            return
+        }
+
+        val missingDefinitions = linkedSetOf<String>()
+        // First remove top-level image definitions whose actual texture is unavailable.
+        val containerKeys = mutableListOf<String>()
+        val containerIterator = containerJson.keys()
+        while (containerIterator.hasNext()) containerKeys += containerIterator.next()
+        for (key in containerKeys) {
+            val definition = containerJson.optJSONObject(key) ?: continue
+            if (definition.optString("type") == "image") {
+                val texture = definition.optString("texture")
+                if (texture.startsWith("textures/") && !texturePathExists(texture, availableTextures)) {
+                    missingDefinitions += key
+                    containerJson.remove(key)
+                }
+            }
+        }
+
+        // Then remove full panel definitions whose required dialog canvas is missing.
+        val panelKeys = mutableListOf<String>()
+        val panelIterator = containerJson.keys()
+        while (panelIterator.hasNext()) panelKeys += panelIterator.next()
+        for (key in panelKeys) {
+            val definition = containerJson.optJSONObject(key) ?: continue
+            if (hasMissingDialogBackground(definition, missingDefinitions)) {
+                missingDefinitions += key
+                containerJson.remove(key)
+            }
+        }
+
+        var missingVariables = linkedSetOf<String>()
+        val screenPaths = bedrock.keys.filter { path ->
+            path.startsWith("ui/") && path.substringAfterLast('/').endsWith("_screen.json")
+        }
+        for (path in screenPaths) {
+            val bytes = bedrock[path] ?: continue
+            val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
             if (json == null) {
                 warnings += "Could not validate $path; it was left unchanged."
                 continue
             }
-            val cleaned = pruneJsonTextures(json, availableTextures, missingVariables) as? JSONObject ?: json
-            bedrock[path] = cleaned.toString(2).toByteArray(Charsets.UTF_8)
-        }
-
-        // Shared container controls are pruned after screen variables are known,
-        // so a missing optional screen texture removes only its corresponding control.
-        val containerBytes = bedrock["ui/container.json"]
-        if (containerBytes != null) {
-            val json = runCatching { JSONObject(containerBytes.toString(Charsets.UTF_8)) }.getOrNull()
-            if (json == null) warnings += "Could not validate ui/container.json; it was left unchanged."
-            else {
-                val cleaned = pruneJsonTextures(json, availableTextures, missingVariables) as? JSONObject ?: json
-                bedrock["ui/container.json"] = cleaned.toString(2).toByteArray(Charsets.UTF_8)
+            val textureCleaned = pruneJsonTextures(json, availableTextures, missingVariables) as? JSONObject ?: json
+            val definitionCleaned = pruneMissingDefinitions(textureCleaned, missingDefinitions) as? JSONObject
+            if (definitionCleaned == null || definitionCleaned.length() <= 1) {
+                bedrock.remove(path)
+                warnings += "Removed $path because its required container panel/background is unavailable."
+            } else {
+                bedrock[path] = definitionCleaned.toString(2).toByteArray(Charsets.UTF_8)
             }
         }
+
+        // Finally prune optional variable-backed controls from the shared container file.
+        val refreshedContainer = runCatching {
+            JSONObject(containerJson.toString())
+        }.getOrNull() ?: containerJson
+        val textureCleaned = pruneJsonTextures(refreshedContainer, availableTextures, missingVariables) as? JSONObject ?: refreshedContainer
+        val definitionCleaned = pruneMissingDefinitions(textureCleaned, missingDefinitions) as? JSONObject ?: textureCleaned
+        bedrock["ui/container.json"] = definitionCleaned.toString(2).toByteArray(Charsets.UTF_8)
     }
+
 
     /**
      * Builds Bedrock's legacy gui.png atlas by layering the Java pack's
