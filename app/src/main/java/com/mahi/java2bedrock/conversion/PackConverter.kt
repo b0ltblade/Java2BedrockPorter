@@ -263,6 +263,12 @@ object PackConverter {
         }
 
         var copied = 0
+        for ((path, bytes) in directUi) {
+            if (path !in bedrock) {
+                bedrock[path] = bytes
+                copied++
+            }
+        }
         // These are the canvas sizes expected by the supplied container UI JSON.
         val backgrounds = mapOf(
             "anvil.png" to (176 to 166),
@@ -311,22 +317,6 @@ object PackConverter {
             bitmap.recycle()
         }
 
-        // Reuse Java-derived family canvases when a specialized screen is absent.
-        val javaFamilyAliases = mapOf(
-            "textures/gui/newgui/blast_furnace.png" to "textures/gui/newgui/furnace.png",
-            "textures/gui/newgui/smoker.png" to "textures/gui/newgui/furnace.png",
-            "textures/gui/newgui/smithing.png" to "textures/gui/newgui/anvil.png"
-        )
-        for ((target, source) in javaFamilyAliases) {
-            if (target !in bedrock) {
-                val bytes = bedrock[source]
-                if (bytes != null) {
-                    bedrock[target] = bytes
-                    copied++
-                }
-            }
-        }
-
         // generic_54 is the shared chest-family canvas. It supplies both chest sizes.
         val generic = sourceContainers["generic_54.png"]
         if (generic != null) {
@@ -369,12 +359,6 @@ object PackConverter {
             }
         }
 
-        for ((path, bytes) in directUi) {
-            if (path !in bedrock) {
-                bedrock[path] = bytes
-                copied++
-            }
-        }
         return copied
     }
 
