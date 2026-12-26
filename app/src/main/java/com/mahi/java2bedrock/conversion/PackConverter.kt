@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, containerFallbackZip: ByteArray? = null, vanillaUiFallbackZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, containerFallbackZip: ByteArray? = null, ): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -89,10 +89,10 @@ object PackConverter {
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         val containerFallbackCount = applyContainerFallback(containerFallbackZip, bedrock, warnings)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
-        val vanillaUiFallbackCount = applyVanillaUiFallback(vanillaUiFallbackZip, bedrock, warnings)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val uiAssetCount = containerUiCount + containerFallbackCount + portingUiCount + vanillaUiFallbackCount + widgetUiCount
+        pruneContainerUiJson(bedrock, warnings)
+        val uiAssetCount = containerUiCount + containerFallbackCount + portingUiCount + widgetUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -221,96 +221,36 @@ object PackConverter {
     }
 
     /**
-     * Applies the dedicated container fallback archive after Java-derived assets.
-     * Java 1.8.9 textures always win. The archive's generic_54 texture is used only
-     * for missing chest-family canvases; no unrelated container families are mixed.
+     * Applies only the dedicated container fallback archive. Exact Java-derived
+     * assets win; archive assets fill gaps, and furnace-family screens may reuse
+     * the shared furnace canvas when a specialized variant is absent.
      */
-    private fun applyContainerFallback(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
-        if (archiveBytes == null) return 0
-        val backgrounds = mapOf(
-            "anvil.png" to (176 to 166),
-            "blast_furnace.png" to (176 to 166),
-            "brewing_stand.png" to (176 to 166),
-            "crafting_table.png" to (176 to 166),
-            "dispenser.png" to (176 to 166),
-            "enchanting_table.png" to (176 to 166),
-            "furnace.png" to (176 to 166),
-            "hopper.png" to (176 to 133),
-            "inventory.png" to (176 to 166),
-            "shulker_box.png" to (176 to 167),
-            "smoker.png" to (176 to 166)
-        )
-        var copied = 0
+    private fun applyContainerFallback(
+        archiveBytes: ByteArray?,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        if (archiveBytes == null) {
+            warnings += "container_fallback.zip was not bundled; missing container assets will be pruned from the UI definitions."
+            return 0
+        }
+        val sourceContainers = linkedMapOf<String, ByteArray>()
+        val directUi = linkedMapOf<String, ByteArray>()
+        var total = 0L
         ZipInputStream(archiveBytes.inputStream()).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) {
                     val path = safePath(entry.name)
-                    if (path != null && path.startsWith("minecraft/textures/gui/container/")) {
-                        val name = path.substringAfterLast('/')
-                        val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED)
-                        if (name == "generic_54.png") {
-                            val needLarge = "textures/gui/newgui/large_chest.png" !in bedrock
-                            val needSmall = "textures/gui/newgui/small_chest.png" !in bedrock
-                            if (needLarge || needSmall) {
-                                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                if (bitmap == null) {
-                                    warnings += "Fallback chest-family texture generic_54.png could not be decoded."
-                                } else {
-                                    if (bitmap.width >= 176 && bitmap.height >= 222) {
-                                        if (needLarge) {
-                                            val large = Bitmap.createBitmap(bitmap, 0, 0, 176, 222)
-                                            bedrock["textures/gui/newgui/large_chest.png"] = encodePng(large)
-                                            large.recycle()
-                                            copied++
-                                        }
-                                        if (needSmall) {
-                                            val sourcePixels = IntArray(176 * 222)
-                                            bitmap.getPixels(sourcePixels, 0, 176, 0, 0, 176, 222)
-                                            val targetPixels = IntArray(176 * 167)
-                                            val segments = arrayOf(
-                                                intArrayOf(0, 0, 72),
-                                                intArrayOf(88, 72, 2),
-                                                intArrayOf(106, 74, 2),
-                                                intArrayOf(124, 76, 9),
-                                                intArrayOf(140, 85, 82)
-                                            )
-                                            for ((sourceY, targetY, height) in segments) {
-                                                System.arraycopy(sourcePixels, sourceY * 176, targetPixels, targetY * 176, height * 176)
-                                            }
-                                            val small = Bitmap.createBitmap(176, 167, Bitmap.Config.ARGB_8888)
-                                            small.setPixels(targetPixels, 0, 176, 0, 0, 176, 167)
-                                            bedrock["textures/gui/newgui/small_chest.png"] = encodePng(small)
-                                            small.recycle()
-                                            copied++
-                                        }
-                                    } else {
-                                        warnings += "Fallback chest-family texture generic_54.png was smaller than 176 x 222 and was skipped."
-                                    }
-                                    bitmap.recycle()
-                                }
-                            }
+                    if (path != null && (path.startsWith("minecraft/textures/gui/container/") ||
+                        path.startsWith("textures/gui/newgui/"))) {
+                        val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
+                        total += bytes.size
+                        if (total > MAX_UNCOMPRESSED) error("Container fallback archive exceeds the 256 MB extraction safety limit.")
+                        if (path.startsWith("minecraft/textures/gui/container/")) {
+                            sourceContainers[path.substringAfterLast('/')] = bytes
                         } else {
-                            val dimensions = backgrounds[name]
-                            if (dimensions != null) {
-                                val target = "textures/gui/newgui/$name"
-                                if (target !in bedrock) {
-                                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                    if (bitmap != null) {
-                                        val width = dimensions.first
-                                        val height = dimensions.second
-                                        if (bitmap.width >= width && bitmap.height >= height) {
-                                            val crop = Bitmap.createBitmap(bitmap, 0, 0, width, height)
-                                            bedrock[target] = encodePng(crop)
-                                            crop.recycle()
-                                            copied++
-                                        } else {
-                                            warnings += "Fallback container texture $name was smaller than $width x $height and was skipped."
-                                        }
-                                        bitmap.recycle()
-                                    } else warnings += "Fallback container texture $name could not be decoded."
-                                }
-                            }
+                            directUi[path] = bytes
                         }
                     }
                 }
@@ -318,41 +258,101 @@ object PackConverter {
                 entry = zip.nextEntry
             }
         }
-        return copied
-    }
 
-    /**
-     * Copies a curated subset of vanilla Bedrock UI assets only when no Java,
-     * dedicated fallback, or Porting stuff asset already supplies that path.
-     */
-    private fun applyVanillaUiFallback(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
-        if (archiveBytes == null) {
-            warnings += "The curated vanilla Bedrock UI fallback archive was not bundled; missing vanilla UI assets remain unresolved."
-            return 0
-        }
         var copied = 0
-        var total = 0L
-        ZipInputStream(archiveBytes.inputStream()).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) {
-                    val path = safePath(entry.name)
-                    // The curated archive contains exact-path UI references from
-                    // Porting stuff.zip. Block textures are deliberately never fallback assets.
-                    val allowed = path != null && (
-                        path.startsWith("textures/ui/") ||
-                        path.startsWith("textures/gui/newgui/")
-                    )
-                    if (allowed && path !in bedrock) {
-                        val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
-                        total += bytes.size
-                        if (total > MAX_UNCOMPRESSED) error("Vanilla Bedrock UI fallback archive exceeds the 256 MB extraction safety limit.")
-                        bedrock[path!!] = bytes
-                        copied++
-                    }
+        // These are the canvas sizes expected by the supplied container UI JSON.
+        val backgrounds = mapOf(
+            "anvil.png" to (176 to 166),
+            "beacon.png" to (230 to 219),
+            "blast_furnace.png" to (176 to 166),
+            "brewing_stand.png" to (176 to 166),
+            "crafting_table.png" to (176 to 166),
+            "dispenser.png" to (176 to 166),
+            "enchanting_table.png" to (176 to 166),
+            "furnace.png" to (176 to 166),
+            "grindstone.png" to (176 to 166),
+            "hopper.png" to (176 to 133),
+            "horse.png" to (176 to 166),
+            "inventory.png" to (176 to 166),
+            "shulker_box.png" to (176 to 167),
+            "smoker.png" to (176 to 166),
+            "villager.png" to (276 to 166),
+            "cartography_table.png" to (176 to 166),
+            "smithing.png" to (176 to 166),
+            "stonecutter.png" to (176 to 166),
+            "loom.png" to (176 to 166)
+        )
+        val familySources = mapOf(
+            "blast_furnace.png" to listOf("blast_furnace.png", "furnace.png"),
+            "smoker.png" to listOf("smoker.png", "furnace.png")
+        )
+        for ((name, size) in backgrounds) {
+            val target = "textures/gui/newgui/$name"
+            if (target in bedrock) continue
+            val candidates = familySources[name] ?: listOf(name)
+            val source = candidates.firstNotNullOfOrNull { sourceContainers[it] } ?: continue
+            val bitmap = BitmapFactory.decodeByteArray(source, 0, source.size)
+            if (bitmap == null) {
+                warnings += "Fallback container texture $name could not be decoded."
+                continue
+            }
+            if (bitmap.width >= size.first && bitmap.height >= size.second) {
+                val crop = Bitmap.createBitmap(bitmap, 0, 0, size.first, size.second)
+                bedrock[target] = encodePng(crop)
+                crop.recycle()
+                copied++
+            } else {
+                warnings += "Fallback container texture $name was smaller than ${size.first} x ${size.second} and was skipped."
+            }
+            bitmap.recycle()
+        }
+
+        // generic_54 is the shared chest-family canvas. It supplies both chest sizes.
+        val generic = sourceContainers["generic_54.png"]
+        if (generic != null) {
+            val needLarge = "textures/gui/newgui/large_chest.png" !in bedrock
+            val needSmall = "textures/gui/newgui/small_chest.png" !in bedrock
+            if (needLarge || needSmall) {
+                val bitmap = BitmapFactory.decodeByteArray(generic, 0, generic.size)
+                if (bitmap == null) warnings += "Fallback chest-family texture generic_54.png could not be decoded."
+                else {
+                    if (bitmap.width >= 176 && bitmap.height >= 222) {
+                        if (needLarge) {
+                            val crop = Bitmap.createBitmap(bitmap, 0, 0, 176, 222)
+                            bedrock["textures/gui/newgui/large_chest.png"] = encodePng(crop)
+                            crop.recycle()
+                            copied++
+                        }
+                        if (needSmall) {
+                            val sourcePixels = IntArray(176 * 222)
+                            bitmap.getPixels(sourcePixels, 0, 176, 0, 0, 176, 222)
+                            val targetPixels = IntArray(176 * 167)
+                            val segments = arrayOf(
+                                intArrayOf(0, 0, 72),
+                                intArrayOf(88, 72, 2),
+                                intArrayOf(106, 74, 2),
+                                intArrayOf(124, 76, 9),
+                                intArrayOf(140, 85, 82)
+                            )
+                            for ((sourceY, targetY, height) in segments) {
+                                System.arraycopy(sourcePixels, sourceY * 176, targetPixels, targetY * 176, height * 176)
+                            }
+                            val small = Bitmap.createBitmap(176, 167, Bitmap.Config.ARGB_8888)
+                            small.setPixels(targetPixels, 0, 176, 0, 0, 176, 167)
+                            bedrock["textures/gui/newgui/small_chest.png"] = encodePng(small)
+                            small.recycle()
+                            copied++
+                        }
+                    } else warnings += "Fallback chest-family texture generic_54.png was smaller than 176 x 222 and was skipped."
+                    bitmap.recycle()
                 }
-                zip.closeEntry()
-                entry = zip.nextEntry
+            }
+        }
+
+        for ((path, bytes) in directUi) {
+            if (path !in bedrock) {
+                bedrock[path] = bytes
+                copied++
             }
         }
         return copied
@@ -526,6 +526,40 @@ object PackConverter {
                 generic.recycle()
             }
         }
+        // Java 1.8.9 furnace indicators: these regions sit outside the 176x166 canvas.
+        val furnaceBytes = files[prefix + "furnace.png"]
+        if (furnaceBytes != null) {
+            val furnace = BitmapFactory.decodeByteArray(furnaceBytes, 0, furnaceBytes.size)
+            if (furnace != null) {
+                if (furnace.width >= 103 && furnace.height >= 50) {
+                    val flame = Bitmap.createBitmap(furnace, 56, 36, 14, 14)
+                    bedrock.putIfAbsent("textures/gui/newgui/furnace_flame.png", encodePng(flame))
+                    flame.recycle()
+                    val arrow = Bitmap.createBitmap(furnace, 79, 34, 24, 16)
+                    bedrock.putIfAbsent("textures/gui/newgui/furnace_arrow.png", encodePng(arrow))
+                    arrow.recycle()
+                    count += 2
+                }
+                furnace.recycle()
+            }
+        }
+        // Java 1.8.9 brewing indicators are separate atlas regions, not standalone files.
+        val brewingBytes = files[prefix + "brewing_stand.png"]
+        if (brewingBytes != null) {
+            val brewing = BitmapFactory.decodeByteArray(brewingBytes, 0, brewingBytes.size)
+            if (brewing != null) {
+                if (brewing.width >= 197 && brewing.height >= 33) {
+                    val bubbles = Bitmap.createBitmap(brewing, 185, 0, 12, 29)
+                    bedrock.putIfAbsent("textures/gui/newgui/brewing_bubbles.png", encodePng(bubbles))
+                    bubbles.recycle()
+                    val fuel = Bitmap.createBitmap(brewing, 176, 29, 18, 4)
+                    bedrock.putIfAbsent("textures/gui/newgui/brewing_fuel.png", encodePng(fuel))
+                    fuel.recycle()
+                    count += 2
+                }
+                brewing.recycle()
+            }
+        }
         return count
     }
 
@@ -533,6 +567,87 @@ object PackConverter {
         val output = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
         return output.toByteArray()
+    }
+
+    private fun texturePathExists(reference: String, bedrock: Map<String, ByteArray>): Boolean {
+        val normalized = reference.removePrefix("textures/").removeSuffix(".png")
+        return "textures/$normalized.png" in bedrock
+    }
+
+    private fun pruneJsonTextures(value: Any?, bedrock: Map<String, ByteArray>): Any? {
+        if (value is JSONObject) {
+            if (value.optString("type") == "image") {
+                val texture = value.optString("texture")
+                if (texture.isNotBlank() && !texturePathExists(texture, bedrock)) return null
+            }
+            val keys = mutableListOf<String>()
+            val iterator = value.keys()
+            while (iterator.hasNext()) keys += iterator.next()
+            for (key in keys) {
+                val child = value.opt(key)
+                if (child is String && (key == "texture" || key.startsWith("$") &&
+                    (child.startsWith("textures/gui/") || child.startsWith("textures/ui/")))) {
+                    if (!texturePathExists(child, bedrock)) value.remove(key)
+                } else {
+                    val cleaned = pruneJsonTextures(child, bedrock)
+                    if (cleaned == null) value.remove(key) else if (cleaned !== child) value.put(key, cleaned)
+                }
+            }
+            return value
+        }
+        if (value is JSONArray) {
+            val cleaned = JSONArray()
+            for (i in 0 until value.length()) {
+                val child = pruneJsonTextures(value.opt(i), bedrock)
+                if (child != null) cleaned.put(child)
+            }
+            return cleaned
+        }
+        return value
+    }
+
+    /**
+     * Prunes only container UI definitions. A screen is removed only when its
+     * required canvas is unavailable; missing optional image elements are removed
+     * individually so the rest of the screen remains usable.
+     */
+    private fun pruneContainerUiJson(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>) {
+        val requiredBackgrounds = mapOf(
+            "anvil_screen.json" to listOf("anvil"),
+            "beacon_screen.json" to listOf("beacon"),
+            "blast_furnace_screen.json" to listOf("blast_furnace", "furnace"),
+            "brewing_stand_screen.json" to listOf("brewing_stand"),
+            "cartography_screen.json" to listOf("cartography_table"),
+            "chest_screen.json" to listOf("small_chest", "large_chest"),
+            "enchanting_screen.json" to listOf("enchanting_table"),
+            "furnace_screen.json" to listOf("furnace"),
+            "grindstone_screen.json" to listOf("grindstone"),
+            "horse_screen.json" to listOf("horse"),
+            "inventory_screen.json" to listOf("inventory"),
+            "loom_screen.json" to listOf("loom"),
+            "smithing_table_screen.json" to listOf("smithing", "anvil"),
+            "smoker_screen.json" to listOf("smoker", "furnace"),
+            "stonecutter_screen.json" to listOf("stonecutter", "crafting_table"),
+            "trade_2_screen.json" to listOf("villager")
+        )
+        val jsonPaths = bedrock.keys.filter { it.startsWith("ui/") && it.endsWith(".json") }
+        for (path in jsonPaths) {
+            val name = path.substringAfterLast('/')
+            val candidates = requiredBackgrounds[name]
+            if (candidates != null && candidates.none { texturePathExists("textures/gui/newgui/$it", bedrock) }) {
+                bedrock.remove(path)
+                warnings += "Removed ui/$name because neither Java extraction nor container_fallback.zip supplied a compatible container background."
+                continue
+            }
+            val bytes = bedrock[path] ?: continue
+            val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+            if (json == null) {
+                warnings += "Could not validate $path; it was left unchanged."
+                continue
+            }
+            val cleaned = pruneJsonTextures(json, bedrock) as? JSONObject ?: json
+            bedrock[path] = cleaned.toString(2).toByteArray(Charsets.UTF_8)
+        }
     }
 
     /**
