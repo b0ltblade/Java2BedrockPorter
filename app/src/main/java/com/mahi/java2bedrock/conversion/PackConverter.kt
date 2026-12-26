@@ -88,6 +88,7 @@ object PackConverter {
         val armorCount = convertArmor(files, root, bedrock, warnings)
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         val containerFallbackCount = applyContainerFallback(containerFallbackZip, bedrock, warnings)
+        applyContainerFamilyAliases(bedrock)
         // Only Java-derived and dedicated-fallback textures can satisfy container references.
         val availableContainerTextures = bedrock.keys.toSet()
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
@@ -375,6 +376,25 @@ object PackConverter {
             }
         }
         return copied
+    }
+
+    /** Reuses compatible Java/fallback furnace-family assets only when a specialized variant is absent. */
+    private fun applyContainerFamilyAliases(bedrock: MutableMap<String, ByteArray>) {
+        val aliases = mapOf(
+            "textures/gui/newgui/blast_furnace.png" to "textures/gui/newgui/furnace.png",
+            "textures/gui/newgui/smoker.png" to "textures/gui/newgui/furnace.png",
+            "textures/gui/newgui/smithing.png" to "textures/gui/newgui/anvil.png",
+            "textures/gui/newgui/blast_furnace_arrow.png" to "textures/gui/newgui/furnace_arrow.png",
+            "textures/gui/newgui/blast_furnace_flame.png" to "textures/gui/newgui/furnace_flame.png",
+            "textures/gui/newgui/smoker_arrow.png" to "textures/gui/newgui/furnace_arrow.png",
+            "textures/gui/newgui/smoker_flame.png" to "textures/gui/newgui/furnace_flame.png"
+        )
+        for ((target, source) in aliases) {
+            if (target !in bedrock) {
+                val bytes = bedrock[source]
+                if (bytes != null) bedrock[target] = bytes
+            }
+        }
     }
 
     private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
