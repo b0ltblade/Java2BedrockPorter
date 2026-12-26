@@ -246,7 +246,7 @@ object PackConverter {
                 if (!entry.isDirectory) {
                     val path = safePath(entry.name)
                     if (path != null && (path.startsWith("minecraft/textures/gui/container/") ||
-                        path.startsWith("textures/gui/newgui/"))) {
+                        path.startsWith("textures/gui/newgui/") || path.startsWith("textures/ui/"))) {
                         val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
                         total += bytes.size
                         if (total > MAX_UNCOMPRESSED) error("Container fallback archive exceeds the 256 MB extraction safety limit.")
