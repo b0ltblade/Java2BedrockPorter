@@ -284,7 +284,8 @@ object PackConverter {
         )
         val familySources = mapOf(
             "blast_furnace.png" to listOf("blast_furnace.png", "furnace.png"),
-            "smoker.png" to listOf("smoker.png", "furnace.png")
+            "smoker.png" to listOf("smoker.png", "furnace.png"),
+            "smithing.png" to listOf("smithing.png", "anvil.png")
         )
         for ((name, size) in backgrounds) {
             val target = "textures/gui/newgui/$name"
@@ -577,22 +578,32 @@ object PackConverter {
         return "textures/$normalized.png" in bedrock
     }
 
-    private fun pruneJsonTextures(value: Any?, bedrock: Map<String, ByteArray>): Any? {
+    private fun pruneJsonTextures(
+        value: Any?,
+        bedrock: Map<String, ByteArray>,
+        missingVariables: MutableSet<String>
+    ): Any? {
         if (value is JSONObject) {
             if (value.optString("type") == "image") {
                 val texture = value.optString("texture")
-                if (texture.isNotBlank() && !texturePathExists(texture, bedrock)) return null
+                if (texture.startsWith("$") && texture.removePrefix("$") in missingVariables) return null
+                if (texture.startsWith("textures/") && !texturePathExists(texture, bedrock)) return null
             }
             val keys = mutableListOf<String>()
             val iterator = value.keys()
             while (iterator.hasNext()) keys += iterator.next()
             for (key in keys) {
                 val child = value.opt(key)
-                if (child is String && (key == "texture" || key.startsWith("$") &&
-                    (child.startsWith("textures/gui/") || child.startsWith("textures/ui/")))) {
-                    if (!texturePathExists(child, bedrock)) value.remove(key)
+                if (child is String && key.startsWith("$") &&
+                    (child.startsWith("textures/gui/") || child.startsWith("textures/ui/")) &&
+                    !texturePathExists(child, bedrock)) {
+                    missingVariables += key.substringAfter("$").substringBefore("|")
+                    value.remove(key)
+                } else if (child is String && key == "texture" && child.startsWith("textures/") &&
+                    !texturePathExists(child, bedrock)) {
+                    value.remove(key)
                 } else {
-                    val cleaned = pruneJsonTextures(child, bedrock)
+                    val cleaned = pruneJsonTextures(child, bedrock, missingVariables)
                     if (cleaned == null) value.remove(key) else if (cleaned !== child) value.put(key, cleaned)
                 }
             }
@@ -601,7 +612,7 @@ object PackConverter {
         if (value is JSONArray) {
             val cleaned = JSONArray()
             for (i in 0 until value.length()) {
-                val child = pruneJsonTextures(value.opt(i), bedrock)
+                val child = pruneJsonTextures(value.opt(i), bedrock, missingVariables)
                 if (child != null) cleaned.put(child)
             }
             return cleaned
@@ -630,28 +641,40 @@ object PackConverter {
             "loom_screen.json" to listOf("loom"),
             "smithing_table_screen.json" to listOf("smithing", "anvil"),
             "smoker_screen.json" to listOf("smoker", "furnace"),
-            "stonecutter_screen.json" to listOf("stonecutter", "crafting_table"),
+            "stonecutter_screen.json" to listOf("stonecutter"),
             "trade_2_screen.json" to listOf("villager")
         )
-        val jsonPaths = bedrock.keys.filter { path ->
-            path == "ui/container.json" || requiredBackgrounds.containsKey(path.substringAfterLast('/'))
+        val screenPaths = bedrock.keys.filter { path ->
+            path.startsWith("ui/") && requiredBackgrounds.containsKey(path.substringAfterLast('/'))
         }
-        for (path in jsonPaths) {
+        val missingVariables = linkedSetOf<String>()
+        for (path in screenPaths) {
             val name = path.substringAfterLast('/')
-            val candidates = requiredBackgrounds[name]
-            if (candidates != null && candidates.none { texturePathExists("textures/gui/newgui/$it", bedrock) }) {
+            val candidates = requiredBackgrounds[name] ?: continue
+            if (candidates.none { texturePathExists("textures/gui/newgui/$it", bedrock) }) {
                 bedrock.remove(path)
                 warnings += "Removed ui/$name because neither Java extraction nor container_fallback.zip supplied a compatible container background."
                 continue
             }
-            val bytes = bedrock[path] ?: continue
-            val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+            val json = runCatching { JSONObject((bedrock[path] ?: continue).toString(Charsets.UTF_8)) }.getOrNull()
             if (json == null) {
                 warnings += "Could not validate $path; it was left unchanged."
                 continue
             }
-            val cleaned = pruneJsonTextures(json, bedrock) as? JSONObject ?: json
+            val cleaned = pruneJsonTextures(json, bedrock, missingVariables) as? JSONObject ?: json
             bedrock[path] = cleaned.toString(2).toByteArray(Charsets.UTF_8)
+        }
+
+        // Shared container controls are pruned after screen variables are known,
+        // so a missing optional screen texture removes only its corresponding control.
+        val containerBytes = bedrock["ui/container.json"]
+        if (containerBytes != null) {
+            val json = runCatching { JSONObject(containerBytes.toString(Charsets.UTF_8)) }.getOrNull()
+            if (json == null) warnings += "Could not validate ui/container.json; it was left unchanged."
+            else {
+                val cleaned = pruneJsonTextures(json, bedrock, missingVariables) as? JSONObject ?: json
+                bedrock["ui/container.json"] = cleaned.toString(2).toByteArray(Charsets.UTF_8)
+            }
         }
     }
 
