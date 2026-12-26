@@ -93,7 +93,6 @@ object PackConverter {
         // Use the reference pack's minimal native-screen overrides only when the
         // Java pack does not provide that container's background.
         applyReferenceFallbackScreens(files, root, bedrock, warnings)
-        applyReferenceContainerPatches(bedrock)
         val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
@@ -387,7 +386,33 @@ object PackConverter {
                 continue
             }
             val crop = Bitmap.createBitmap(bitmap, 0, 0, width, height)
-            bedrock["textures/gui/newgui/$targetName"] = encodePng(crop)
+            if (sourceName == "brewing_stand.png") {
+                // The reference pack's brewing canvas is identical to the Java crop
+                // except for this 18x18 fuel-slot cell at (16, 16).
+                val fuelSlotPatch = Base64.decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAA10lEQVR4nLWTsQrCMBRFj6UV2lASydBJRBdnxQ/wM9yd/Uc/QHR2dHIqWKR21MWUqklUrHdKXu677+bC6yyWqystINCx+FlEx4IgUtnPQpHKCD+ZZpBXpZMXil4Xju4mW7PhmTfR6xJKlWDLSceCvCpfxJt3c5YqIXj3tU/hFHqe3nT5lVArjmxu3rn6f0atCPlCdX3b6cgm5svOuyLPYr4F/2rXfAgBpvMZANv1BoDBZIyWKXlx5rDbA6CGfUaD7IFn+vLiTKBl+uriXitOl7omVVI32fg3ebpH684eUbUAAAAASUVORK5CYII=",
+                    Base64.DEFAULT
+                )
+                val patch = BitmapFactory.decodeByteArray(fuelSlotPatch, 0, fuelSlotPatch.size)
+                val editable = crop.copy(Bitmap.Config.ARGB_8888, true)
+                if (patch != null && editable != null) {
+                    val paint = android.graphics.Paint().apply {
+                        isAntiAlias = false
+                        isFilterBitmap = false
+                        isDither = false
+                    }
+                    android.graphics.Canvas(editable).drawBitmap(patch, 16f, 16f, paint)
+                }
+                patch?.recycle()
+                if (editable != null) {
+                    bedrock["textures/gui/newgui/$targetName"] = encodePng(editable)
+                    editable.recycle()
+                } else {
+                    bedrock["textures/gui/newgui/$targetName"] = encodePng(crop)
+                }
+            } else {
+                bedrock["textures/gui/newgui/$targetName"] = encodePng(crop)
+            }
             crop.recycle()
             bitmap.recycle()
             count++
@@ -483,21 +508,53 @@ object PackConverter {
             val tabs = BitmapFactory.decodeByteArray(tabsBytes, 0, tabsBytes.size)
             if (tabs != null) {
                 val tabIds = listOf("1", "2", "3", "4", "6", "7")
-                val tabX = intArrayOf(0, 29, 58, 87, 116, 145)
-                for (i in tabIds.indices) {
-                    if (tabs.width >= tabX[i] + 27 && tabs.height >= 98) {
-                        val offCrop = Bitmap.createBitmap(tabs, tabX[i], 0, 27, 32)
-                        val off = Bitmap.createScaledBitmap(offCrop, 25, 27, false)
-                        bedrock.putIfAbsent("textures/gui/newgui/creative_tab_${tabIds[i]}.png", encodePng(off))
-                        off.recycle()
-                        offCrop.recycle()
-                        val onCrop = Bitmap.createBitmap(tabs, tabX[i], 32, 27, 32)
-                        val on = Bitmap.createScaledBitmap(onCrop, 25, 27, false)
-                        bedrock.putIfAbsent("textures/gui/newgui/creative_tab_${tabIds[i]}_on.png", encodePng(on))
-                        on.recycle()
-                        onCrop.recycle()
+                // Pixel-matched to the supplied reference pack: the inactive tab
+                // is the top Java tab with its lower 9 rows removed, three left-inner
+                // columns trimmed, then four transparent rows retained at the bottom.
+                // Active tabs use their own atlas positions, lose columns 12..14,
+                // and rows 4..8 from the middle. No scaling/interpolation is used.
+                val activeTabX = intArrayOf(0, 28, 56, 84, 28, 140)
+                if (tabs.width >= 168 && tabs.height >= 64) {
+                    val offSource = IntArray(28 * 32)
+                    tabs.getPixels(offSource, 0, 28, 0, 0, 28, 32)
+                    val offPixels = IntArray(25 * 27)
+                    for (y in 0 until 23) {
+                        var outX = 0
+                        for (x in 0 until 28) {
+                            if (x in 3..5) continue
+                            offPixels[y * 25 + outX] = offSource[y * 28 + x]
+                            outX++
+                        }
+                    }
+                    val off = Bitmap.createBitmap(25, 27, Bitmap.Config.ARGB_8888)
+                    off.setPixels(offPixels, 0, 25, 0, 0, 25, 27)
+                    for (i in tabIds.indices) {
+                        bedrock["textures/gui/newgui/creative_tab_${tabIds[i]}.png"] = encodePng(off)
+
+                        val activeX = activeTabX[i]
+                        if (activeX + 28 <= tabs.width) {
+                            val activeSource = IntArray(28 * 32)
+                            tabs.getPixels(activeSource, 0, 28, activeX, 32, 28, 32)
+                            val activePixels = IntArray(25 * 27)
+                            var outY = 0
+                            for (y in 0 until 32) {
+                                if (y in 4..8) continue
+                                var outX = 0
+                                for (x in 0 until 28) {
+                                    if (x in 12..14) continue
+                                    activePixels[outY * 25 + outX] = activeSource[y * 28 + x]
+                                    outX++
+                                }
+                                outY++
+                            }
+                            val on = Bitmap.createBitmap(25, 27, Bitmap.Config.ARGB_8888)
+                            on.setPixels(activePixels, 0, 25, 0, 0, 25, 27)
+                            bedrock["textures/gui/newgui/creative_tab_${tabIds[i]}_on.png"] = encodePng(on)
+                            on.recycle()
+                        }
                         count += 2
                     }
+                    off.recycle()
                 }
                 if (tabs.width >= 244 && tabs.height >= 15) {
                     val scroller = Bitmap.createBitmap(tabs, 232, 0, 12, 15)
