@@ -586,7 +586,7 @@ object PackConverter {
         if (value is JSONObject) {
             if (value.optString("type") == "image") {
                 val texture = value.optString("texture")
-                if (texture.startsWith("$") && texture.removePrefix("$") in missingVariables) return null
+                if (texture.startsWith("\\$") && texture.removePrefix("\\$") in missingVariables) return null
                 if (texture.startsWith("textures/") && !texturePathExists(texture, bedrock)) return null
             }
             val keys = mutableListOf<String>()
@@ -594,10 +594,10 @@ object PackConverter {
             while (iterator.hasNext()) keys += iterator.next()
             for (key in keys) {
                 val child = value.opt(key)
-                if (child is String && key.startsWith("$") &&
+                if (child is String && key.startsWith("\\$") &&
                     (child.startsWith("textures/gui/") || child.startsWith("textures/ui/")) &&
                     !texturePathExists(child, bedrock)) {
-                    missingVariables += key.substringAfter("$").substringBefore("|")
+                    missingVariables += key.substringAfter("\\$").substringBefore("|")
                     value.remove(key)
                 } else if (child is String && key == "texture" && child.startsWith("textures/") &&
                     !texturePathExists(child, bedrock)) {
@@ -656,7 +656,8 @@ object PackConverter {
                 warnings += "Removed ui/$name because neither Java extraction nor container_fallback.zip supplied a compatible container background."
                 continue
             }
-            val json = runCatching { JSONObject((bedrock[path] ?: continue).toString(Charsets.UTF_8)) }.getOrNull()
+            val screenBytes = bedrock[path] ?: continue
+            val json = runCatching { JSONObject(screenBytes.toString(Charsets.UTF_8)) }.getOrNull()
             if (json == null) {
                 warnings += "Could not validate $path; it was left unchanged."
                 continue
