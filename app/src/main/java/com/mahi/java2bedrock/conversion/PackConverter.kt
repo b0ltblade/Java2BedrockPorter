@@ -644,9 +644,10 @@ object PackConverter {
             while (iterator.hasNext()) {
                 val key = iterator.next()
                 val child = value.opt(key)
-                val isPrimaryScreenReference = key == ' ||
-                    (key.startsWith(' && key.endsWith("_bg")) ||
-                    key == '
+                val dollar = 36.toChar().toString()
+                val isPrimaryScreenReference = key == dollar + "screen_content" ||
+                    (key.startsWith(dollar + "packs_java_") && key.endsWith("_bg")) ||
+                    key == dollar + "dialog_background"
                 if (isPrimaryScreenReference && child is String && child.startsWith("packs_java.") &&
                     child.removePrefix("packs_java.") in missingDefinitions) return true
                 if (referencesMissingDefinition(child, missingDefinitions)) return true
@@ -661,7 +662,7 @@ object PackConverter {
 
     private fun hasMissingDialogBackground(value: Any?, missingDefinitions: Set<String>): Boolean {
         if (value is JSONObject) {
-            val dialog = value.optString('
+            val dialog = value.optString(36.toChar().toString() + "dialog_background")
             if (dialog.startsWith("packs_java.") &&
                 dialog.removePrefix("packs_java.") in missingDefinitions) return true
             val iterator = value.keys()
