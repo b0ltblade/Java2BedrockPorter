@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, containerFallbackZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, containerFallbackZip: ByteArray? = null, vanillaUiFallbackZip: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -89,9 +89,10 @@ object PackConverter {
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         val containerFallbackCount = applyContainerFallback(containerFallbackZip, bedrock, warnings)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        val vanillaUiFallbackCount = applyVanillaUiFallback(vanillaUiFallbackZip, bedrock, warnings)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val uiAssetCount = containerUiCount + containerFallbackCount + portingUiCount + widgetUiCount
+        val uiAssetCount = containerUiCount + containerFallbackCount + portingUiCount + vanillaUiFallbackCount + widgetUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -220,8 +221,9 @@ object PackConverter {
     }
 
     /**
-     * Applies only the dedicated container fallback archive. Existing Java-derived
-     * textures always win; this archive is a fallback, never a replacement.
+     * Applies the dedicated container fallback archive after Java-derived assets.
+     * Java 1.8.9 textures always win. The archive's generic_54 texture is used only
+     * for missing chest-family canvases; no unrelated container families are mixed.
      */
     private fun applyContainerFallback(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         if (archiveBytes == null) return 0
@@ -246,28 +248,106 @@ object PackConverter {
                     val path = safePath(entry.name)
                     if (path != null && path.startsWith("minecraft/textures/gui/container/")) {
                         val name = path.substringAfterLast('/')
-                        val dimensions = backgrounds[name]
-                        if (dimensions != null) {
-                            val targetName = name
-                            val target = "textures/gui/newgui/$targetName"
-                            if (!bedrock.containsKey(target)) {
-                                val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED)
+                        val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED)
+                        if (name == "generic_54.png") {
+                            val needLarge = "textures/gui/newgui/large_chest.png" !in bedrock
+                            val needSmall = "textures/gui/newgui/small_chest.png" !in bedrock
+                            if (needLarge || needSmall) {
                                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                                if (bitmap != null) {
-                                    val width = dimensions.first
-                                    val height = dimensions.second
-                                    if (bitmap.width >= width && bitmap.height >= height) {
-                                        val crop = Bitmap.createBitmap(bitmap, 0, 0, width, height)
-                                        bedrock[target] = encodePng(crop)
-                                        crop.recycle()
-                                        copied++
+                                if (bitmap == null) {
+                                    warnings += "Fallback chest-family texture generic_54.png could not be decoded."
+                                } else {
+                                    if (bitmap.width >= 176 && bitmap.height >= 222) {
+                                        if (needLarge) {
+                                            val large = Bitmap.createBitmap(bitmap, 0, 0, 176, 222)
+                                            bedrock["textures/gui/newgui/large_chest.png"] = encodePng(large)
+                                            large.recycle()
+                                            copied++
+                                        }
+                                        if (needSmall) {
+                                            val sourcePixels = IntArray(176 * 222)
+                                            bitmap.getPixels(sourcePixels, 0, 176, 0, 0, 176, 222)
+                                            val targetPixels = IntArray(176 * 167)
+                                            val segments = arrayOf(
+                                                intArrayOf(0, 0, 72),
+                                                intArrayOf(88, 72, 2),
+                                                intArrayOf(106, 74, 2),
+                                                intArrayOf(124, 76, 9),
+                                                intArrayOf(140, 85, 82)
+                                            )
+                                            for ((sourceY, targetY, height) in segments) {
+                                                System.arraycopy(sourcePixels, sourceY * 176, targetPixels, targetY * 176, height * 176)
+                                            }
+                                            val small = Bitmap.createBitmap(176, 167, Bitmap.Config.ARGB_8888)
+                                            small.setPixels(targetPixels, 0, 176, 0, 0, 176, 167)
+                                            bedrock["textures/gui/newgui/small_chest.png"] = encodePng(small)
+                                            small.recycle()
+                                            copied++
+                                        }
                                     } else {
-                                        warnings += "Fallback container texture $name was smaller than $width x $height and was skipped."
+                                        warnings += "Fallback chest-family texture generic_54.png was smaller than 176 x 222 and was skipped."
                                     }
                                     bitmap.recycle()
-                                } else warnings += "Fallback container texture $name could not be decoded."
+                                }
+                            }
+                        } else {
+                            val dimensions = backgrounds[name]
+                            if (dimensions != null) {
+                                val target = "textures/gui/newgui/$name"
+                                if (target !in bedrock) {
+                                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                                    if (bitmap != null) {
+                                        val width = dimensions.first
+                                        val height = dimensions.second
+                                        if (bitmap.width >= width && bitmap.height >= height) {
+                                            val crop = Bitmap.createBitmap(bitmap, 0, 0, width, height)
+                                            bedrock[target] = encodePng(crop)
+                                            crop.recycle()
+                                            copied++
+                                        } else {
+                                            warnings += "Fallback container texture $name was smaller than $width x $height and was skipped."
+                                        }
+                                        bitmap.recycle()
+                                    } else warnings += "Fallback container texture $name could not be decoded."
+                                }
                             }
                         }
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        return copied
+    }
+
+    /**
+     * Copies a curated subset of vanilla Bedrock UI assets only when no Java,
+     * dedicated fallback, or Porting stuff asset already supplies that path.
+     */
+    private fun applyVanillaUiFallback(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        if (archiveBytes == null) {
+            warnings += "The curated vanilla Bedrock UI fallback archive was not bundled; missing vanilla UI assets remain unresolved."
+            return 0
+        }
+        var copied = 0
+        var total = 0L
+        ZipInputStream(archiveBytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val path = safePath(entry.name)
+                    val allowed = path != null && (
+                        path.startsWith("textures/ui/") ||
+                        path.startsWith("textures/gui/newgui/") ||
+                        path.startsWith("textures/blocks/")
+                    )
+                    if (allowed && path !in bedrock) {
+                        val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
+                        total += bytes.size
+                        if (total > MAX_UNCOMPRESSED) error("Vanilla Bedrock UI fallback archive exceeds the 256 MB extraction safety limit.")
+                        bedrock[path!!] = bytes
+                        copied++
                     }
                 }
                 zip.closeEntry()
@@ -296,8 +376,7 @@ object PackConverter {
                         val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
                         total += bytes.size
                         if (total > MAX_UNCOMPRESSED) error("Porting stuff.zip exceeds the 256 MB extraction safety limit.")
-                        bedrock[path] = bytes
-                        copied++
+                        if (bedrock.putIfAbsent(path, bytes) == null) copied++
                     }
                 }
                 zip.closeEntry()
