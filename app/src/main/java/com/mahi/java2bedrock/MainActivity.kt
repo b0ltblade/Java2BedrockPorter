@@ -80,10 +80,7 @@ class MainActivity : ComponentActivity() {
                             input.use { source -> output.use { destination ->
                                 val guiBase = assets.open("gui.png").use { it.readBytes() }
                                 val portingUi = assets.open("Porting stuff.zip").use { it.readBytes() }
-                                val containerFallback = runCatching {
-                                    assets.open("container_fallback.zip").use { it.readBytes() }
-                                }.getOrNull()
-PackConverter.convert(source, destination, packName, guiBase, portingUi, containerFallback)
+                                PackConverter.convert(source, destination, packName, guiBase, portingUi)
                             } }
                         }
                         resultSummary = "${result.convertedTextures} textures · ${result.convertedFonts} font images · ${result.convertedSkyFaces} sky faces · ${result.convertedArmorTextures} wearable armor textures · ${result.convertedUiAtlases} GUI atlases · ${result.convertedUiAssets} UI assets · ${result.convertedSounds} sounds · ${result.convertedLanguages} language files · ${result.convertedMiscAssets} misc assets · Java format ${result.sourceVersion}"
