@@ -602,6 +602,97 @@ object PackConverter {
                 brewing.recycle()
             }
         }
+        // Creative inventory pieces are separate regions in Java 1.8.9's GUI atlases.
+        val tabsBytes = files[prefix + "creative_inventory/tabs.png"]
+        if (tabsBytes != null) {
+            val tabs = BitmapFactory.decodeByteArray(tabsBytes, 0, tabsBytes.size)
+            if (tabs != null) {
+                val tabIds = listOf("1", "2", "3", "4", "6", "7")
+                val tabX = intArrayOf(0, 29, 58, 87, 116, 145)
+                for (i in tabIds.indices) {
+                    if (tabs.width >= tabX[i] + 27 && tabs.height >= 98) {
+                        val offCrop = Bitmap.createBitmap(tabs, tabX[i], 0, 27, 32)
+                        val off = Bitmap.createScaledBitmap(offCrop, 25, 27, true)
+                        bedrock.putIfAbsent("textures/gui/newgui/creative_tab_${tabIds[i]}.png", encodePng(off))
+                        off.recycle()
+                        offCrop.recycle()
+                        val onCrop = Bitmap.createBitmap(tabs, tabX[i], 66, 27, 32)
+                        val on = Bitmap.createScaledBitmap(onCrop, 25, 27, true)
+                        bedrock.putIfAbsent("textures/gui/newgui/creative_tab_${tabIds[i]}_on.png", encodePng(on))
+                        on.recycle()
+                        onCrop.recycle()
+                        count += 2
+                    }
+                }
+                if (tabs.width >= 246 && tabs.height >= 15) {
+                    val scrollerCrop = Bitmap.createBitmap(tabs, 236, 0, 10, 15)
+                    val scroller = Bitmap.createScaledBitmap(scrollerCrop, 12, 15, true)
+                    bedrock.putIfAbsent("textures/gui/newgui/creative_scroller.png", encodePng(scroller))
+                    scroller.recycle()
+                    scrollerCrop.recycle()
+                    count++
+                }
+                tabs.recycle()
+            }
+        }
+
+        val creativeItemsBytes = files[prefix + "creative_inventory/tab_items.png"]
+        if (creativeItemsBytes != null) {
+            val creativeItems = BitmapFactory.decodeByteArray(creativeItemsBytes, 0, creativeItemsBytes.size)
+            if (creativeItems != null) {
+                if (creativeItems.width >= 176 && creativeItems.height >= 128) {
+                    val panel = Bitmap.createBitmap(creativeItems, 0, 0, 9, 9)
+                    bedrock.putIfAbsent("textures/gui/newgui/creative_panel.png", encodePng(panel))
+                    panel.recycle()
+                    val fallbackPanel = Bitmap.createBitmap(creativeItems, 0, 0, 9, 11)
+                    bedrock.putIfAbsent("textures/gui/newgui/fallback_panel.png", encodePng(fallbackPanel))
+                    fallbackPanel.recycle()
+                    val slot = Bitmap.createBitmap(creativeItems, 7, 16, 18, 18)
+                    val slotBytes = encodePng(slot)
+                    bedrock.putIfAbsent("textures/gui/newgui/creative_slot.png", slotBytes)
+                    bedrock.putIfAbsent("textures/gui/newgui/fallback_slot.png", slotBytes)
+                    bedrock.putIfAbsent("textures/gui/newgui/fallback_inventory_slot.png", slotBytes)
+                    val outline = Bitmap.createBitmap(slot, 0, 0, 3, 3)
+                    bedrock.putIfAbsent("textures/gui/newgui/creative_outline.png", encodePng(outline))
+                    outline.recycle()
+                    slot.recycle()
+                    val track = Bitmap.createBitmap(creativeItems, 162, 16, 14, 112)
+                    bedrock.putIfAbsent("textures/gui/newgui/creative_track.png", encodePng(track))
+                    track.recycle()
+                    count += 6
+                }
+                creativeItems.recycle()
+            }
+        }
+
+        val searchBytes = files[prefix + "creative_inventory/tab_item_search.png"]
+        if (searchBytes != null) {
+            val search = BitmapFactory.decodeByteArray(searchBytes, 0, searchBytes.size)
+            if (search != null) {
+                if (search.width >= 177 && search.height >= 12) {
+                    val field = Bitmap.createBitmap(search, 87, 0, 90, 12)
+                    bedrock.putIfAbsent("textures/gui/newgui/creative_search_field.png", encodePng(field))
+                    field.recycle()
+                    count++
+                }
+                search.recycle()
+            }
+        }
+
+        val craftingBytes = files[prefix + "crafting_table.png"]
+        if (craftingBytes != null && "textures/gui/newgui/fallback_output_slot.png" !in bedrock) {
+            val crafting = BitmapFactory.decodeByteArray(craftingBytes, 0, craftingBytes.size)
+            if (crafting != null) {
+                if (crafting.width >= 144 && crafting.height >= 56) {
+                    val outputSlot = Bitmap.createBitmap(crafting, 118, 30, 26, 26)
+                    bedrock.putIfAbsent("textures/gui/newgui/fallback_output_slot.png", encodePng(outputSlot))
+                    outputSlot.recycle()
+                    count++
+                }
+                crafting.recycle()
+            }
+        }
+
         return count
     }
 
