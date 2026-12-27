@@ -607,20 +607,21 @@ object PackConverter {
         }
 
         // The generic fallback panel is assembled from this Java pack's own
-        // inventory container background, using the same four-corner method.
-        val inventoryBytes = files[prefix + "inventory.png"]
-        if (inventoryBytes != null) {
-            val inventory = BitmapFactory.decodeByteArray(inventoryBytes, 0, inventoryBytes.size)
-            if (inventory != null) {
-                val panel = createFallbackPanel(inventory, 176, 166)
+        // chest container background (generic_54.png). Keep the established
+        // 176x166 source region and the exact same corner/edge crop dimensions.
+        val chestBytes = files[prefix + "generic_54.png"]
+        if (chestBytes != null) {
+            val chest = BitmapFactory.decodeByteArray(chestBytes, 0, chestBytes.size)
+            if (chest != null) {
+                val panel = createFallbackPanel(chest, 176, 166)
                 if (panel != null) {
                     bedrock["textures/gui/newgui/fallback_panel.png"] = encodePng(panel)
                     panel.recycle()
                     count++
                 } else {
-                    warnings += "Could not assemble fallback_panel.png from inventory.png."
+                    warnings += "Could not assemble fallback_panel.png from generic_54.png."
                 }
-                inventory.recycle()
+                chest.recycle()
             }
         }
 
