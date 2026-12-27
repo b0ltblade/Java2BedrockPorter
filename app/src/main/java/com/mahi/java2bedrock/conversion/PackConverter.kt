@@ -89,6 +89,7 @@ object PackConverter {
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         applyContainerFamilyAliases(bedrock)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
         // Use the reference pack's minimal native-screen overrides only when the
         // Java pack does not provide that container's background.
         applyReferenceFallbackScreens(files, root, bedrock, warnings)
@@ -96,7 +97,7 @@ object PackConverter {
         val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount
+        val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarLayerCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -242,6 +243,39 @@ object PackConverter {
         }
     }
 
+    /**
+     * Draw the selected-slot frame below the item icon without changing either texture.
+     * Vanilla HUD JSON assigns layer 8 to the selection image and layer 3 to the item icon.
+     * This minimal override lowers only the selection image to layer 2.
+     */
+    private fun ensureHotbarItemAboveSelection(
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val defsPath = "ui/_ui_defs.json"
+        val defsBytes = bedrock[defsPath]
+        if (defsBytes == null) {
+            warnings += "Could not register the minimal HUD hotbar layer override because ui/_ui_defs.json is missing."
+            return 0
+        }
+        return try {
+            val defs = JSONObject(String(defsBytes, Charsets.UTF_8))
+            val uiDefs = defs.optJSONArray("ui_defs") ?: JSONArray()
+            val hudPath = "ui/hud_screen.json"
+            var registered = false
+            for (i in 0 until uiDefs.length()) {
+                if (uiDefs.optString(i) == hudPath) { registered = true; break }
+            }
+            if (!registered) uiDefs.put(hudPath)
+            defs.put("ui_defs", uiDefs)
+            bedrock[defsPath] = defs.toString(2).toByteArray(Charsets.UTF_8)
+            bedrock[hudPath] = "{\"namespace\":\"hud\",\"hotbar_slot_selected_image\":{\"layer\":2}}".toByteArray(Charsets.UTF_8)
+            1
+        } catch (e: Exception) {
+            warnings += "Could not register the minimal HUD hotbar layer override: " + (e.message ?: "invalid UI definitions") + "."
+            0
+        }
+    }
     private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         if (archiveBytes == null) {
             warnings += "Porting stuff.zip was not bundled; Bedrock UI definitions and support assets were not copied."
