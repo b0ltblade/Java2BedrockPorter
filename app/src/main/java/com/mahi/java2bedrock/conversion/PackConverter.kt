@@ -93,6 +93,7 @@ object PackConverter {
         // Use the reference pack's minimal native-screen overrides only when the
         // Java pack does not provide that container's background.
         applyReferenceFallbackScreens(files, root, bedrock, warnings)
+        applyReferenceContainerPatches(bedrock)
         val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
@@ -387,29 +388,28 @@ object PackConverter {
             }
             val crop = Bitmap.createBitmap(bitmap, 0, 0, width, height)
             if (sourceName == "brewing_stand.png") {
-                // The reference pack's brewing canvas is identical to the Java crop
-                // except for this 18x18 fuel-slot cell at (16, 16).
-                val fuelSlotPatch = Base64.decode(
-                    "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAA10lEQVR4nLWTsQrCMBRFj6UV2lASydBJRBdnxQ/wM9yd/Uc/QHR2dHIqWKR21MWUqklUrHdKXu677+bC6yyWqystINCx+FlEx4IgUtnPQpHKCD+ZZpBXpZMXil4Xju4mW7PhmTfR6xJKlWDLSceCvCpfxJt3c5YqIXj3tU/hFHqe3nT5lVArjmxu3rn6f0atCPlCdX3b6cgm5svOuyLPYr4F/2rXfAgBpvMZANv1BoDBZIyWKXlx5rDbA6CGfUaD7IFn+vLiTKBl+uriXitOl7omVVI32fg3ebpH684eUbUAAAAASUVORK5CYII=",
-                    Base64.DEFAULT
-                )
-                val patch = BitmapFactory.decodeByteArray(fuelSlotPatch, 0, fuelSlotPatch.size)
+                // Build the fuel-slot graphic from this Java pack's own anvil slot crop.
+                // The reference layout places it at (16, 16); no reference-pack pixels
+                // are embedded in the converter.
+                val anvilBytes = files[prefix + "anvil.png"]
+                val anvil = anvilBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
                 val editable = crop.copy(Bitmap.Config.ARGB_8888, true)
-                if (patch != null && editable != null) {
+                if (anvil != null && anvil.width >= 44 && anvil.height >= 64 && editable != null) {
+                    val fuelSlot = Bitmap.createBitmap(anvil, 26, 46, 18, 18)
                     val paint = android.graphics.Paint().apply {
                         isAntiAlias = false
                         isFilterBitmap = false
                         isDither = false
                     }
-                    android.graphics.Canvas(editable).drawBitmap(patch, 16f, 16f, paint)
-                }
-                patch?.recycle()
-                if (editable != null) {
+                    android.graphics.Canvas(editable).drawBitmap(fuelSlot, 16f, 16f, paint)
                     bedrock["textures/gui/newgui/$targetName"] = encodePng(editable)
-                    editable.recycle()
+                    fuelSlot.recycle()
                 } else {
                     bedrock["textures/gui/newgui/$targetName"] = encodePng(crop)
+                    warnings += "Could not build the brewing fuel slot from this Java pack's anvil.png; the background was kept without the fuel-slot patch."
                 }
+                editable?.recycle()
+                anvil?.recycle()
             } else {
                 bedrock["textures/gui/newgui/$targetName"] = encodePng(crop)
             }
@@ -576,18 +576,41 @@ object PackConverter {
             }
         }
 
+        // The generic fallback panel is assembled from this Java pack's own
+        // inventory container background, using the same four-corner method.
+        val inventoryBytes = files[prefix + "inventory.png"]
+        if (inventoryBytes != null) {
+            val inventory = BitmapFactory.decodeByteArray(inventoryBytes, 0, inventoryBytes.size)
+            if (inventory != null) {
+                val panel = createCornerPatch(inventory, 176, 166)
+                if (panel != null) {
+                    bedrock["textures/gui/newgui/fallback_panel.png"] = encodePng(panel)
+                    panel.recycle()
+                    count++
+                } else {
+                    warnings += "Could not assemble fallback_panel.png from inventory.png."
+                }
+                inventory.recycle()
+            }
+        }
+
         val creativeItemsBytes = files[prefix + "creative_inventory/tab_items.png"]
         if (creativeItemsBytes != null) {
             val creativeItems = BitmapFactory.decodeByteArray(creativeItemsBytes, 0, creativeItemsBytes.size)
             if (creativeItems != null) {
-                if (creativeItems.width >= 176 && creativeItems.height >= 128) {
-                    val panel = Bitmap.createBitmap(creativeItems, 0, 0, 9, 9)
-                    bedrock.putIfAbsent("textures/gui/newgui/creative_panel.png", encodePng(panel))
-                    panel.recycle()
+                if (creativeItems.width >= 195 && creativeItems.height >= 136) {
+                    val panel = createCornerPatch(creativeItems, 195, 136)
+                    if (panel != null) {
+                        bedrock["textures/gui/newgui/creative_panel.png"] = encodePng(panel)
+                        panel.recycle()
+                        count++
+                    }
                     val track = Bitmap.createBitmap(creativeItems, 174, 17, 14, 112)
                     bedrock["textures/gui/newgui/creative_track.png"] = encodePng(track)
                     track.recycle()
-                    count += 2
+                    count++
+                } else {
+                    warnings += "Could not assemble creative_panel.png: tab_items.png is smaller than the 195x136 source region."
                 }
                 creativeItems.recycle()
             }
@@ -648,7 +671,7 @@ object PackConverter {
         extractCrop("beacon.png", 112, 220, 18, 18, "beacon_cancel.png")
         extractCrop("beacon.png", 35, 136, 18, 18, "creative_slot.png")
         extractCrop("anvil.png", 26, 46, 18, 18, "fallback_slot.png")
-        extractCrop("anvil.png", 7, 83, 18, 18, "fallback_inventory_slot.png")
+        extractCrop("anvil.png", 26, 101, 18, 18, "fallback_inventory_slot.png")
         extractCrop("enchanting_table.png", 0, 223, 16, 16, "enchanting_level_1.png")
         extractCrop("enchanting_table.png", 16, 223, 16, 16, "enchanting_level_2.png")
         extractCrop("enchanting_table.png", 32, 223, 16, 16, "enchanting_level_3.png")
@@ -816,11 +839,12 @@ object PackConverter {
     }
 
     /** Bundles generic panel/slot art so absent Java container textures do not need a fallback ZIP. */
+    /** Applies the reference brewing layout's exact bottle-grid position without replacing controls. */
     private fun applyReferenceContainerPatches(bedrock: MutableMap<String, ByteArray>) {
         val path = "ui/container.json"
         val bytes = bedrock[path] ?: return
         val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: return
-        var patched = false
+        val brewingPanel = json.optJSONObject("brewing_stand_panel") ?: return
         fun visit(value: Any?) {
             if (value is JSONObject) {
                 val keys = mutableListOf<String>()
@@ -828,41 +852,65 @@ object PackConverter {
                 while (iterator.hasNext()) keys += iterator.next()
                 for (key in keys) {
                     val child = value.opt(key)
-                    if (key == "fuel@common.container_item" && child is JSONObject && !child.has("$" + "cell_overlay_ref")) {
-                        child.put("$" + "cell_overlay_ref", "brewing_stand.fuel_empty_image")
-                        patched = true
+                    if (key == "bottles" && child is JSONObject) {
+                        child.put("offset", JSONArray().put(55).put(45))
+                    } else {
+                        visit(child)
                     }
-                    visit(child)
                 }
             } else if (value is JSONArray) {
                 for (i in 0 until value.length()) visit(value.opt(i))
             }
         }
-        visit(json)
-        if (patched) bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
+        visit(brewingPanel)
+        bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
     }
 
+    /** Adds only metadata for Java-derived fallback assets; image pixels are extracted per pack. */
     private fun ensureGenericContainerAssets(bedrock: MutableMap<String, ByteArray>): Int {
-        val images = linkedMapOf(
-            "textures/gui/newgui/fallback_panel.png" to "iVBORw0KGgoAAAANSUhEUgAAAA8AAAASCAYAAACEnoQPAAABxUlEQVR4AZXBvWsTYQDA4d97uYSL1/SSpqWgsRaCgxY6RAepgotVGlwUhYBjFh2y9A8QBYWSoUPJ0qFoFyXYvQjqFEqWjg6CShOCH0Qlb880ac/mvBc8CCFp4/MIBshkcy4eN75AMZ8W9CHokcnmXDypuRRxK0LqynWWlksoxXxa0EXwTyabc/Gk5lLErQi+2zdvoew0miwtl1CK+bTAIzLZnItnfuEqY6MmvQ4nr5GcbDEdNfHdf/gaRT+wW1y6cZmf0uZz5Tu97sy2mI6a+N5+6HD33jwvnj5A4xjrhTV2Gk2UJ6s2ysbKIorGENYLazx/Z6NsrCzi0xiCGQtx+pSJLx42UTSOYcZCKKVXBRJnIR428WkMyYyFqGw9o5vGfzBjIbrpla2XnO+8QUoHxbKCvP9k8+u3w5kJA7t1iDKTjCClgwZYVpByuY7GAGMjQXyRcIB+dHpI6TCTjKBER3Uau38YRMdT/bLH1MkTSOkgmw61H20S4wZSOhwl8HXXeay7PPpY20MI+NY44OK5KIYRYH+/Qy/LCrJZrqMIulxImO7UhEFi3MCygvSzWa6jbNeaQqfLSDhAtd6mWm9zlO1aU+D5C2ggi8hW1J54AAAAAElFTkSuQmCC",
-            "textures/gui/newgui/fallback_slot.png" to "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAAeUlEQVR4Aa3BsQ3CMBCG0Y9fTiTnFNnRFdkDMQBjpE/N3FQpEEKUQNgAfO8dlvXyIoA8G608G+rqTKuuzoggyaYernx5Nn6xPR/sbOpJpQ54Nv7h2diVOiCCiCAiiAgigoggIogIIoKIIImP4/lEi+12R15GWnkZeQPJzAuXJG91eAAAAABJRU5ErkJggg==",
-            "textures/gui/newgui/fallback_inventory_slot.png" to "iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAAhElEQVR4Aa3BMQ4BQRiG4dc/Q/xmEisTUap07iEah6BwFvdwHgeR6MhWgk1ItmR9z9Nbb44PBOL5tKdtsdrShSFQPGEI9KsZlj2gEGnJHiie+NalvtFIkwGRl+yBa33nV8UTjXE1whAxRIy37IF/GCKGiCFiiBgihoghEufTIR/L3YGunqCnDbRSSRFpAAAAAElFTkSuQmCC",
-            "textures/gui/newgui/fallback_output_slot.png" to "iVBORw0KGgoAAAANSUhEUgAAABoAAAAaCAYAAACpSkzOAAAAmElEQVR4Ab3BOwrCQABF0etjCMQwTML0NoL4qazch4UrcLNWlq4iYAjYalKksU7eOavr7f5lYUUsCYfLmdfjyRI2uxOTwKCIJUsTJsIksLCqKRgF/uSyYi5VUzARJsJEmAgTYSJMhIkwESbCRJgIE2EiTISJMBEmgcH2uGeU6jU5RebSdj3d+8MoMEj1mpwic8spklOk7Xp+E5IQWTszGl4AAAAASUVORK5CYII="
-        )
-        var copied = 0
-        for ((path, encoded) in images) if (path !in bedrock) {
-            bedrock[path] = Base64.decode(encoded, Base64.DEFAULT)
-            copied++
-        }
         val metadata = mapOf(
-            "textures/gui/newgui/fallback_panel.json" to """{"nineslice_size":[7,10,7,7],"base_size":[15,18]}""",
+            "textures/gui/newgui/fallback_panel.json" to """{"nineslice_size":4,"base_size":[9,9]}""",
             "textures/gui/newgui/fallback_slot.json" to """{"nineslice_size":2,"base_size":[18,18]}""",
+            "textures/gui/newgui/fallback_inventory_slot.json" to """{"nineslice_size":2,"base_size":[18,18]}""",
+            "textures/gui/newgui/fallback_output_slot.json" to """{"nineslice_size":2,"base_size":[26,26]}""",
             "textures/gui/newgui/creative_panel.json" to """{"nineslice_size":4,"base_size":[9,9]}""",
             "textures/gui/newgui/creative_track.json" to """{"nineslice_size":1,"base_size":[14,112]}""",
             "textures/gui/newgui/creative_scroller.json" to """{"nineslice_size":[1,7,1,7],"base_size":[12,15]}"""
         )
-        for ((path, jsonText) in metadata) bedrock.putIfAbsent(path, jsonText.toByteArray(Charsets.UTF_8))
-        return copied
+        var added = 0
+        for ((path, jsonText) in metadata) {
+            if (path !in bedrock) {
+                bedrock[path] = jsonText.toByteArray(Charsets.UTF_8)
+                added++
+            }
+        }
+        return added
+    }
+
+    /** Combines only the four source-image corners into a 9x9 nine-slice base. */
+    private fun createCornerPatch(source: Bitmap, regionWidth: Int, regionHeight: Int): Bitmap? {
+        if (regionWidth < 9 || regionHeight < 9 ||
+            source.width < regionWidth || source.height < regionHeight) return null
+        val output = Bitmap.createBitmap(9, 9, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = false
+            isFilterBitmap = false
+            isDither = false
+        }
+        fun draw(sx: Int, sy: Int, sw: Int, sh: Int, dx: Int, dy: Int) {
+            canvas.drawBitmap(
+                source,
+                android.graphics.Rect(sx, sy, sx + sw, sy + sh),
+                android.graphics.Rect(dx, dy, dx + sw, dy + sh),
+                paint
+            )
+        }
+        draw(0, 0, 5, 5, 0, 0)
+        draw(0, regionHeight - 4, 5, 4, 0, 5)
+        draw(regionWidth - 4, 0, 4, 5, 5, 0)
+        draw(regionWidth - 4, regionHeight - 4, 4, 4, 5, 5)
+        return output
     }
 
     private fun hasVisiblePixel(bitmap: Bitmap): Boolean {
