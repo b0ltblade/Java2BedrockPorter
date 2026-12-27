@@ -835,31 +835,114 @@ object PackConverter {
     }
 
     /** Bundles generic panel/slot art so absent Java container textures do not need a fallback ZIP. */
-    /** Applies the reference brewing layout's exact bottle-grid position without replacing controls. */
+    /** Applies small layout corrections verified against the supplied reference pack. */
     private fun applyReferenceContainerPatches(bedrock: MutableMap<String, ByteArray>) {
         val path = "ui/container.json"
-        val bytes = bedrock[path] ?: return
-        val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: return
-        val brewingPanel = json.optJSONObject("brewing_stand_panel") ?: return
-        fun visit(value: Any?) {
-            if (value is JSONObject) {
-                val keys = mutableListOf<String>()
-                val iterator = value.keys()
-                while (iterator.hasNext()) keys += iterator.next()
-                for (key in keys) {
-                    val child = value.opt(key)
-                    if (key == "bottles" && child is JSONObject) {
-                        child.put("offset", JSONArray().put(55).put(45))
-                    } else {
-                        visit(child)
+        val bytes = bedrock[path]
+        if (bytes != null) {
+            val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
+            if (json != null) {
+                val brewingPanel = json.optJSONObject("brewing_stand_panel")
+                fun visitBrewing(value: Any?) {
+                    if (value is JSONObject) {
+                        val keys = mutableListOf<String>()
+                        val iterator = value.keys()
+                        while (iterator.hasNext()) keys += iterator.next()
+                        for (key in keys) {
+                            val child = value.opt(key)
+                            if (key == "bottles" && child is JSONObject) {
+                                child.put("offset", JSONArray().put(55).put(45))
+                            } else {
+                                visitBrewing(child)
+                            }
+                        }
+                    } else if (value is JSONArray) {
+                        for (i in 0 until value.length()) visitBrewing(value.opt(i))
                     }
                 }
-            } else if (value is JSONArray) {
-                for (i in 0 until value.length()) visit(value.opt(i))
+                visitBrewing(brewingPanel)
+
+                // Match the reference pack's lighter recipe-cell renderer. The old
+                // support JSON added six conditional image layers to every recipe cell.
+                json.put("furnace_cell_images", JSONObject()
+                    .put("type", "panel")
+                    .put("controls", JSONArray()
+                        .put(JSONObject().put("engine_cell@furnace.recipe_container_cell_images",
+                            JSONObject().put("layer", 1)))
+                        .put(JSONObject().put("pack_cell", JSONObject()
+                            .put("type", "image")
+                            .put("texture", "textures/gui/newgui/creative_slot")
+                            .put("size", JSONArray().put("100%").put("100%"))
+                            .put("layer", 2)
+                            .put("bindings", JSONArray().put(JSONObject()
+                                .put("binding_name", "(#container_item_background_texture = 'textures/ui/recipe_book_item_bg')")
+                                .put("binding_name_override", "#visible")
+                                .put("binding_type", "collection")
+                                .put("binding_collection_name", "$" + "item_collection_name")
+                                .put("binding_condition", "always")))))))
+
+                // The reference pack uses Bedrock's native furnace filter toggle and
+                // native search-field backgrounds; the support ZIP's custom toggle
+                // textures do not exist in the converted pack and render magenta.
+                val furnaceTab = json.optJSONObject("furnace_tab_content")
+                fun patchFurnaceTab(value: Any?) {
+                    if (value is JSONObject) {
+                        val keys = mutableListOf<String>()
+                        val iterator = value.keys()
+                        while (iterator.hasNext()) keys += iterator.next()
+                        for (key in keys) {
+                            val child = value.opt(key)
+                            if (key == "filter_toggle_holder@packs_java.furnace_filter_toggle_holder") {
+                                value.remove(key)
+                                value.put("filter_toggle_holder@furnace.filter_toggle_holder", child)
+                            } else {
+                                if (key == "text_edit_control@common.text_edit_control" && child is JSONObject) {
+                                    child.remove("$" + "text_background_default")
+                                    child.remove("$" + "text_background_hover")
+                                }
+                                patchFurnaceTab(child)
+                            }
+                        }
+                    } else if (value is JSONArray) {
+                        for (i in 0 until value.length()) patchFurnaceTab(value.opt(i))
+                    }
+                }
+                patchFurnaceTab(furnaceTab)
+                json.remove("furnace_filter_toggle_holder")
+                json.remove("furnace_filter_off_icon")
+                json.remove("furnace_filter_on_icon")
+
+                // The supplied reference pack places the survival inventory's 2x2
+                // crafting grid and output 10px left and 8px lower than the support ZIP.
+                val survivalTop = json.optJSONObject("survival_top")
+                val controls = survivalTop?.optJSONArray("controls")
+                if (controls != null) {
+                    for (i in 0 until controls.length()) {
+                        val wrapper = controls.optJSONObject(i) ?: continue
+                        wrapper.optJSONObject("crafting_label")?.put("offset", JSONArray().put(86).put(16))
+                        wrapper.optJSONObject("crafting_grid@packs_java.crafting_grid_2x2")
+                            ?.put("offset", JSONArray().put(87).put(25))
+                        wrapper.optJSONObject("crafting_output@packs_java.output_small")
+                            ?.put("offset", JSONArray().put(143).put(35))
+                    }
+                }
+                bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
             }
         }
-        visit(brewingPanel)
-        bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
+
+        // The support ZIP contains an expanded furnace-screen override that is
+        // heavier than the supplied reference pack. Keep the native right panel and
+        // recipe-book panel definitions, but remove the extra screen variables.
+        val furnacePath = "ui/furnace_screen.json"
+        val furnaceBytes = bedrock[furnacePath]
+        if (furnaceBytes != null) {
+            val furnaceJson = runCatching { JSONObject(furnaceBytes.toString(Charsets.UTF_8)) }.getOrNull()
+            val screen = furnaceJson?.optJSONObject("furnace_screen")
+            if (furnaceJson != null && screen != null) {
+                screen.remove("variables")
+                bedrock[furnacePath] = furnaceJson.toString(2).toByteArray(Charsets.UTF_8)
+            }
+        }
     }
 
     /** Adds only metadata for Java-derived fallback assets; image pixels are extracted per pack. */
