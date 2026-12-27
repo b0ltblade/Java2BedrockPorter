@@ -96,8 +96,7 @@ object PackConverter {
         val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val hotbarSelectionCount = ensureHotbarSelectionTexture(bedrock)
-        val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarSelectionCount
+        val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -1048,40 +1047,6 @@ object PackConverter {
             }
         }
         return added
-    }
-
-    /**
-     * Keeps the selected HUD hotbar frame visible without obscuring the item icon.
-     * Some Bedrock HUD render paths draw selected_hotbar_slot after the item image.
-     * Preserve the frame/bevel but clear its opaque 16x16 center so the item remains visible.
-     */
-    private fun ensureHotbarSelectionTexture(bedrock: MutableMap<String, ByteArray>): Int {
-        val path = "textures/ui/selected_hotbar_slot.png"
-        if (path in bedrock) return 0
-        val sourcePng = android.util.Base64.decode(
-            "iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAABbklEQVR4Ab3BwWrbMACA4V/CxlEs9xiUc0phkBfYXiDPvHth9zHoKYfCYMLtujHLVkRAng0zmICXpan3fcxNMLLbrlveyMcv3wQdQWe3Xbd0PtxpFjcppw6/jvwr16R8erD07h9fREKnrgLv3xkWN/BswYZA+dTwGkYJNqsF+/JAL2Hk2cLnrz+4hvUtYwlnGCXoRa04JZ0naoV0noH1LWOSCUYJjBJErZgStWIsaoVRgrGEv4hacY50nqgVUyQTolYMola8luRKUSuk80yRvIGoFVMkM5PMTDIzycwkM5PMTHKGdJ5rSEZsCAyk80jniVpxKaMEg4Q/bAiYLOP2TuKaFL08cinXpJTOY33LQNLZrBaYLEMvj7gmRS+PXMo1KeX3n1jfYpRgkNCxvmX/YMmLjLoKnJMXGXUVyIuMXl0FepvVAqME+/LAQDCy265bRuoqkBcZdRU4lRcZdRXIiwyjBL19eaB3//gi+F9+A9V1ghIWI98NAAAAAElFTkSuQmCC",
-            android.util.Base64.DEFAULT
-        )
-        val decoded = BitmapFactory.decodeByteArray(sourcePng, 0, sourcePng.size) ?: return 0
-        if (decoded.width != 24 || decoded.height != 24) {
-            decoded.recycle()
-            return 0
-        }
-        val editable = decoded.copy(Bitmap.Config.ARGB_8888, true)
-        decoded.recycle()
-        if (editable == null) return 0
-        val pixels = IntArray(24 * 24)
-        editable.getPixels(pixels, 0, 24, 0, 0, 24, 24)
-        for (y in 4 until 20) {
-            for (x in 4 until 20) {
-                val index = y * 24 + x
-                pixels[index] = pixels[index] and 0x00FFFFFF
-            }
-        }
-        editable.setPixels(pixels, 0, 24, 0, 0, 24, 24)
-        bedrock[path] = encodePng(editable)
-        editable.recycle()
-        return 1
     }
 
     /** Combines only the four source-image corners into a 9x9 nine-slice base. */
