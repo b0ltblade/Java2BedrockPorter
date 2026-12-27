@@ -612,20 +612,6 @@ object PackConverter {
             }
         }
 
-        val searchBytes = files[prefix + "creative_inventory/tab_item_search.png"]
-        if (searchBytes != null) {
-            val search = BitmapFactory.decodeByteArray(searchBytes, 0, searchBytes.size)
-            if (search != null) {
-                if (search.width >= 177 && search.height >= 12) {
-                    val field = Bitmap.createBitmap(search, 87, 0, 90, 12)
-                    bedrock.putIfAbsent("textures/gui/newgui/creative_search_field.png", encodePng(field))
-                    field.recycle()
-                    count++
-                }
-                search.recycle()
-            }
-        }
-
         val craftingBytes = files[prefix + "crafting_table.png"]
         if (craftingBytes != null && "textures/gui/newgui/fallback_output_slot.png" !in bedrock) {
             val crafting = BitmapFactory.decodeByteArray(craftingBytes, 0, craftingBytes.size)
@@ -881,6 +867,26 @@ object PackConverter {
                                 .put("binding_collection_name", "$" + "item_collection_name")
                                 .put("binding_condition", "always")))))))
 
+                // Match the reference pack's creative recipe-cell renderer exactly.
+                // Bedrock's native crafting cell renderer provides the red unavailable/
+                // uncraftable overlay, so do not replace it with custom tint layers.
+                json.put("creative_cell_images", JSONObject()
+                    .put("type", "panel")
+                    .put("controls", JSONArray()
+                        .put(JSONObject().put("engine_cell@crafting.recipe_container_cell_images",
+                            JSONObject().put("layer", 1)))
+                        .put(JSONObject().put("pack_cell", JSONObject()
+                            .put("type", "image")
+                            .put("texture", "textures/gui/newgui/creative_slot")
+                            .put("size", JSONArray().put("100%").put("100%"))
+                            .put("layer", 2)
+                            .put("bindings", JSONArray().put(JSONObject()
+                                .put("binding_name", "(#container_item_background_texture = 'textures/ui/recipe_book_item_bg')")
+                                .put("binding_name_override", "#visible")
+                                .put("binding_type", "collection")
+                                .put("binding_collection_name", "$" + "item_collection_name")
+                                .put("binding_condition", "always")))))))
+
                 // The reference pack uses Bedrock's native furnace filter toggle and
                 // native search-field backgrounds; the support ZIP's custom toggle
                 // textures do not exist in the converted pack and render magenta.
@@ -986,7 +992,7 @@ object PackConverter {
     /** Adds only metadata for Java-derived fallback assets; image pixels are extracted per pack. */
     private fun ensureGenericContainerAssets(bedrock: MutableMap<String, ByteArray>): Int {
         val metadata = mapOf(
-            "textures/gui/newgui/fallback_panel.json" to """{"nineslice_size":[11,7,7,7],"base_size":[15,18]}""",
+            "textures/gui/newgui/fallback_panel.json" to """{"nineslice_size":[7,10,7,7],"base_size":[15,18]}""",
             "textures/gui/newgui/fallback_slot.json" to """{"nineslice_size":2,"base_size":[18,18]}""",
             "textures/gui/newgui/fallback_inventory_slot.json" to """{"nineslice_size":2,"base_size":[18,18]}""",
             "textures/gui/newgui/fallback_output_slot.json" to """{"nineslice_size":2,"base_size":[26,26]}""",
