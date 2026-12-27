@@ -867,26 +867,6 @@ object PackConverter {
                                 .put("binding_collection_name", "$" + "item_collection_name")
                                 .put("binding_condition", "always")))))))
 
-                // Match the reference pack's creative recipe-cell renderer exactly.
-                // Bedrock's native crafting cell renderer provides the red unavailable/
-                // uncraftable overlay, so do not replace it with custom tint layers.
-                json.put("creative_cell_images", JSONObject()
-                    .put("type", "panel")
-                    .put("controls", JSONArray()
-                        .put(JSONObject().put("engine_cell@crafting.recipe_container_cell_images",
-                            JSONObject().put("layer", 1)))
-                        .put(JSONObject().put("pack_cell", JSONObject()
-                            .put("type", "image")
-                            .put("texture", "textures/gui/newgui/creative_slot")
-                            .put("size", JSONArray().put("100%").put("100%"))
-                            .put("layer", 2)
-                            .put("bindings", JSONArray().put(JSONObject()
-                                .put("binding_name", "(#container_item_background_texture = 'textures/ui/recipe_book_item_bg')")
-                                .put("binding_name_override", "#visible")
-                                .put("binding_type", "collection")
-                                .put("binding_collection_name", "$" + "item_collection_name")
-                                .put("binding_condition", "always")))))))
-
                 // The reference pack uses Bedrock's native furnace filter toggle and
                 // native search-field backgrounds; the support ZIP's custom toggle
                 // textures do not exist in the converted pack and render magenta.
@@ -982,9 +962,68 @@ object PackConverter {
         if (furnaceBytes != null) {
             val furnaceJson = runCatching { JSONObject(furnaceBytes.toString(Charsets.UTF_8)) }.getOrNull()
             val screen = furnaceJson?.optJSONObject("furnace_screen")
+            val rightPanel = furnaceJson?.optJSONObject("right_panel")
             if (furnaceJson != null && screen != null) {
                 screen.remove("variables")
+                rightPanel?.put("$" + "packs_java_furnace_flame|default", "textures/gui/newgui/furnace_flame")
+                rightPanel?.put("$" + "packs_java_furnace_arrow|default", "textures/gui/newgui/furnace_arrow")
+                rightPanel?.put("$" + "packs_java_furnace_arrow_size|default", JSONArray().put(24).put(16))
                 bedrock[furnacePath] = furnaceJson.toString(2).toByteArray(Charsets.UTF_8)
+            }
+        }
+
+        // The Java progress crops are generated under textures/gui/newgui. The reference
+        // UI JSON originally points at fixed textures/ui paths, so remap only those exact
+        // progress-image references while leaving unrelated vanilla UI textures untouched.
+        val progressTexturePaths = mapOf(
+            "textures/ui/packs_java/furnace_flame" to "textures/gui/newgui/furnace_flame",
+            "textures/ui/packs_java/furnace_arrow" to "textures/gui/newgui/furnace_arrow",
+            "textures/ui/packs_java/brewing_arrow" to "textures/gui/newgui/brewing_arrow",
+            "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles",
+            "textures/ui/brewing_fuel_bar_full" to "textures/gui/newgui/brewing_fuel"
+        )
+        fun remapProgressTextures(value: Any?): Boolean {
+            var changed = false
+            when (value) {
+                is JSONObject -> {
+                    val keys = mutableListOf<String>()
+                    val iterator = value.keys()
+                    while (iterator.hasNext()) keys += iterator.next()
+                    for (key in keys) {
+                        val child = value.opt(key)
+                        if (child is String) {
+                            val replacement = progressTexturePaths[child]
+                            if (replacement != null) {
+                                value.put(key, replacement)
+                                changed = true
+                            }
+                        } else if (remapProgressTextures(child)) {
+                            changed = true
+                        }
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until value.length()) {
+                        val child = value.opt(i)
+                        if (child is String) {
+                            val replacement = progressTexturePaths[child]
+                            if (replacement != null) {
+                                value.put(i, replacement)
+                                changed = true
+                            }
+                        } else if (remapProgressTextures(child)) {
+                            changed = true
+                        }
+                    }
+                }
+            }
+            return changed
+        }
+        for ((uiPath, uiBytes) in bedrock.toMap()) {
+            if (!uiPath.startsWith("ui/") || !uiPath.endsWith(".json")) continue
+            val uiJson = runCatching { JSONObject(uiBytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
+            if (remapProgressTextures(uiJson)) {
+                bedrock[uiPath] = uiJson.toString(2).toByteArray(Charsets.UTF_8)
             }
         }
     }
