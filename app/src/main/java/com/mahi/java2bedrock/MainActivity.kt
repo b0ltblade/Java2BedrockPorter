@@ -78,15 +78,17 @@ class MainActivity : ComponentActivity() {
                             val input = contentResolver.openInputStream(inputUri) ?: error("Unable to read selected file.")
                             val output = contentResolver.openOutputStream(outputUri, "w") ?: error("Unable to create output file.")
                             input.use { source -> output.use { destination ->
-                                PackConverter.convert(source, destination, packName)
+                                val guiBase = assets.open("gui.png").use { it.readBytes() }
+                                val portingUi = assets.open("Porting stuff.zip").use { it.readBytes() }
+                                PackConverter.convert(source, destination, packName, guiBase, portingUi)
                             } }
                         }
-                        resultSummary = "${result.convertedTextures} textures converted · Java pack format ${result.sourceVersion}"
+                        resultSummary = "${result.convertedTextures} textures · ${result.convertedFonts} font images · ${result.convertedSkyFaces} sky faces · ${result.convertedArmorTextures} wearable armor textures · ${result.convertedUiAtlases} GUI atlases · ${result.convertedUiAssets} UI assets · ${result.convertedSounds} sounds · ${result.convertedLanguages} language files · ${result.convertedMiscAssets} misc assets · Java format ${result.sourceVersion}"
                         details = result.warnings
                         status = "Conversion finished. Your .mcpack is ready to import into Minecraft."
                     } catch (e: Exception) {
-                        status = "Conversion failed: ${e.message ?: "Unknown error"}"
-                        details = emptyList()
+                        status = "Conversion failed [${e.javaClass.simpleName}]: ${e.message ?: e.toString()}"
+                        details = e.stackTrace.take(12).map { "at $it" }
                     } finally { busy = false }
                 }
             }
@@ -139,12 +141,12 @@ class MainActivity : ComponentActivity() {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("CURRENT ENGINE LIMITATIONS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text("This first build converts common PNG texture paths and creates a valid Bedrock manifest. Java models, blockstates, CIT/OptiFine, sounds, fonts, and animation metadata are reported but are not yet fully ported.", style = MaterialTheme.typography.bodySmall)
+                            Text("Current support: common PNG textures, legacy texture-name fixes (fire, chest, painting and GUI widgets), Java PNG font atlases copied into Bedrock font/, block-destruction textures, MCPatcher colormaps, title panorama images, OGG sounds with basic sound definitions, and Java JSON language files converted to Bedrock .lang. Additional MCPatcher sky layers and schedules, some advanced Bedrock UI screen templates and button mappings, font-provider definitions, models, blockstates, shaders, OptiFine/CIT and animation metadata are not converted yet.", style = MaterialTheme.typography.bodySmall)
                             Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text("Java2Bedrock Porter · Early development build 0.1.0", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                    Text("Java2Bedrock Porter · Development build 0.2.5", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
