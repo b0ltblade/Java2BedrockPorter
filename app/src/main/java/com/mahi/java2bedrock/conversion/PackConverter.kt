@@ -935,7 +935,7 @@ object PackConverter {
                                 child.remove("$" + "checked_locked_texture")
                                 child.remove("$" + "unchecked_image")
                                 child.remove("$" + "checked_image")
-                                value.put("filter_toggle@furnace.filter_toggle", child)
+                                value.put(key, child)
                             } else if (key == "name_field@anvil.text_edit_control" && child is JSONObject) {
                                 // The original 10px text-edit viewport clips the upper glyph pixels.
                                 child.put("offset", JSONArray().put(62).put(22))
