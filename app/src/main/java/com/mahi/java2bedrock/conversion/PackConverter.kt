@@ -365,6 +365,14 @@ object PackConverter {
     }
 
     /** Converts Java container backgrounds to the canvas dimensions used in the manual port. */
+    private fun hasSourceTextureForContainer(files: Map<String, ByteArray>, root: String, fileName: String): Boolean {
+        val bytes = files["${root}assets/minecraft/textures/gui/container/$fileName"] ?: return false
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+        val visible = hasVisiblePixel(bitmap)
+        bitmap.recycle()
+        return visible
+    }
+
     private fun convertContainerUi(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         val prefix = "${root}assets/minecraft/textures/gui/container/"
         val mappings = listOf(
