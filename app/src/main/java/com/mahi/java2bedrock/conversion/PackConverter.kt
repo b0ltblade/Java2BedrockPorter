@@ -502,6 +502,14 @@ object PackConverter {
                     val smallChest = Bitmap.createBitmap(176, 167, Bitmap.Config.ARGB_8888)
                     smallChest.setPixels(targetPixels, 0, 176, 0, 0, 176, 167)
                     bedrock["textures/gui/newgui/small_chest.png"] = encodePng(smallChest)
+                    // Legacy Java packs commonly reuse the small-chest canvas for
+                    // shulker containers. Only preserve a dedicated shulker texture
+                    // when the pack actually supplies one.
+                    if (!hasSourceTextureForContainer(files, root, "shulker_box.png")) {
+                        bedrock["textures/gui/newgui/shulker_box.png"] =
+                            bedrock.getValue("textures/gui/newgui/small_chest.png")
+                        count++
+                    }
                     smallChest.recycle()
                     count++
                 } else {
@@ -735,7 +743,7 @@ object PackConverter {
         extractCrop("anvil.png", 0, 166, 110, 16, "anvil_field.png")
         extractCrop("beacon.png", 90, 220, 18, 18, "beacon_confirm.png")
         extractCrop("beacon.png", 112, 220, 18, 18, "beacon_cancel.png")
-        extractCrop("beacon.png", 35, 136, 18, 18, "creative_slot.png")
+        extractCrop("creative_inventory/tab_items.png", 8, 17, 18, 18, "creative_slot.png")
         extractCrop("anvil.png", 26, 46, 18, 18, "fallback_slot.png")
         // This is the Java furnace output-slot crop; in four of the five
         // reference packs it is pixel-identical to the crafting-table crop.
