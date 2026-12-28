@@ -857,6 +857,11 @@ object PackConverter {
                     }
                 }
 
+                // Blast furnace and smoker deliberately share the regular furnace canvas.
+                listOf("blast_furnace_bg", "smoker_bg").forEach { name ->
+                    definitions.optJSONObject(name)?.put("texture", "textures/gui/newgui/furnace")
+                }
+
                 // The legacy villager UI is intentionally not adapted; Bedrock owns that screen.
                 val hasVillager = false
                 if (!hasVillager) {
@@ -1510,6 +1515,7 @@ object PackConverter {
         val metadata = mapOf(
             "textures/gui/newgui/fallback_panel.json" to """{"nineslice_size":[7,10,7,7],"base_size":[15,18]}""",
             "textures/gui/newgui/fallback_slot.json" to """{"nineslice_size":2,"base_size":[18,18]}""",
+            "textures/gui/newgui/horse_armor_slot.json" to """{"nineslice_size":2,"base_size":[18,18]}""",
             "textures/gui/newgui/fallback_inventory_slot.json" to """{"nineslice_size":2,"base_size":[18,18]}""",
             "textures/gui/newgui/fallback_output_slot.json" to """{"nineslice_size":2,"base_size":[26,26]}""",
             "textures/gui/newgui/creative_panel.json" to """{"nineslice_size":4,"base_size":[9,9]}""",
