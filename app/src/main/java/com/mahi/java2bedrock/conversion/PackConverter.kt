@@ -1029,6 +1029,22 @@ object PackConverter {
                 if (rewriteLegacyUiPaths(definitions)) changedCount++
                 bedrock[definitionsPath] = definitions.toString(2).toByteArray(Charsets.UTF_8)
                 changedCount++
+
+                // A 276px villager2 canvas is required by the newer custom trade
+                // screen stack. If a legacy 176px villager pack receives that
+                // screen from the support archive, drop only that incompatible
+                // override and let Bedrock provide its native trade layout.
+                if (!hasSourceTexture("villager2.png")) {
+                    val tradeScreenPath = "ui/trade_2_screen.json"
+                    val tradeScreenBytes = bedrock[tradeScreenPath]
+                    val tradeScreen = tradeScreenBytes?.let {
+                        runCatching { JSONObject(it.toString(Charsets.UTF_8)) }.getOrNull()
+                    }
+                    if (tradeScreen != null && tradeScreen.toString().contains("packs_java.villager_panel")) {
+                        bedrock.remove(tradeScreenPath)
+                        warnings += "The custom 276px villager trade screen was omitted because this pack only provides the legacy villager texture."
+                    }
+                }
             } else {
                 warnings += "Could not parse ui/packs_java_containers.json for pack-specific container adaptation."
             }
