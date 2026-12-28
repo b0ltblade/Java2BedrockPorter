@@ -540,6 +540,46 @@ object PackConverter {
         // Leave these optional icons to the native UI controls rather than emitting incorrect crops.
 
 
+        // Search-field artwork is a separate 90x12 region in the Java item-search atlas.
+        val searchBytes = files[prefix + "creative_inventory/tab_item_search.png"]
+        if (searchBytes != null) {
+            val search = BitmapFactory.decodeByteArray(searchBytes, 0, searchBytes.size)
+            if (search != null) {
+                if (search.width >= 170 && search.height >= 16) {
+                    val field = Bitmap.createBitmap(search, 80, 4, 90, 12)
+                    if (hasVisiblePixel(field)) {
+                        bedrock["textures/gui/newgui/creative_search_field.png"] = encodePng(field)
+                        count++
+                    }
+                    field.recycle()
+                }
+                search.recycle()
+            }
+        }
+
+        // Java's widgets atlas contains the trade-button states used by modern
+        // villager screens. Keep these in newgui so the adaptive JSON can refer
+        // to them without depending on the old textures/ui/packs_java namespace.
+        val widgetsBytes = files["${root}assets/minecraft/textures/gui/widgets.png"]
+        if (widgetsBytes != null && hasSourceTextureForContainer(files, root, "villager.png")) {
+            val widgets = BitmapFactory.decodeByteArray(widgetsBytes, 0, widgetsBytes.size)
+            if (widgets != null) {
+                if (widgets.width >= 200 && widgets.height >= 106) {
+                    val disabled = Bitmap.createBitmap(widgets, 0, 46, 200, 20)
+                    val normal = Bitmap.createBitmap(widgets, 0, 66, 200, 20)
+                    val hover = Bitmap.createBitmap(widgets, 0, 86, 200, 20)
+                    bedrock["textures/gui/newgui/villager_button_disabled.png"] = encodePng(disabled)
+                    bedrock["textures/gui/newgui/villager_button.png"] = encodePng(normal)
+                    bedrock["textures/gui/newgui/villager_button_hover.png"] = encodePng(hover)
+                    disabled.recycle()
+                    normal.recycle()
+                    hover.recycle()
+                    count += 3
+                }
+                widgets.recycle()
+            }
+        }
+
         // Creative inventory pieces are separate regions in Java 1.8.9's GUI atlases.
         val tabsBytes = files[prefix + "creative_inventory/tabs.png"]
         if (tabsBytes != null) {
@@ -610,6 +650,13 @@ object PackConverter {
                     scroller.recycle()
                     count++
                 }
+                if (hasSourceTextureForContainer(files, root, "villager.png")) {
+                    val scrollerBytes = bedrock["textures/gui/newgui/creative_scroller.png"]
+                    if (scrollerBytes != null) {
+                        bedrock["textures/gui/newgui/villager_scroller.png"] = scrollerBytes
+                        count++
+                    }
+                }
                 tabs.recycle()
             }
         }
@@ -655,20 +702,6 @@ object PackConverter {
             }
         }
 
-        val craftingBytes = files[prefix + "crafting_table.png"]
-        if (craftingBytes != null && "textures/gui/newgui/fallback_output_slot.png" !in bedrock) {
-            val crafting = BitmapFactory.decodeByteArray(craftingBytes, 0, craftingBytes.size)
-            if (crafting != null) {
-                if (crafting.width >= 144 && crafting.height >= 56) {
-                    val outputSlot = Bitmap.createBitmap(crafting, 119, 30, 26, 26)
-                    bedrock.putIfAbsent("textures/gui/newgui/fallback_output_slot.png", encodePng(outputSlot))
-                    outputSlot.recycle()
-                    count++
-                }
-                crafting.recycle()
-            }
-        }
-
         // Exact Java atlas crops verified against the supplied reference pack.
         fun extractCrop(sourceName: String, x: Int, y: Int, width: Int, height: Int, targetName: String) {
             val bytes = files[prefix + sourceName] ?: return
@@ -696,7 +729,10 @@ object PackConverter {
         extractCrop("beacon.png", 112, 220, 18, 18, "beacon_cancel.png")
         extractCrop("beacon.png", 35, 136, 18, 18, "creative_slot.png")
         extractCrop("anvil.png", 26, 46, 18, 18, "fallback_slot.png")
-        extractCrop("anvil.png", 26, 101, 18, 18, "fallback_inventory_slot.png")
+        // This is the Java furnace output-slot crop; in four of the five
+        // reference packs it is pixel-identical to the crafting-table crop.
+        extractCrop("furnace.png", 111, 30, 26, 26, "fallback_output_slot.png")
+        extractCrop("furnace.png", 7, 83, 18, 18, "fallback_inventory_slot.png")
         extractCrop("enchanting_table.png", 0, 223, 16, 16, "enchanting_level_1.png")
         extractCrop("enchanting_table.png", 16, 223, 16, 16, "enchanting_level_2.png")
         extractCrop("enchanting_table.png", 32, 223, 16, 16, "enchanting_level_3.png")
