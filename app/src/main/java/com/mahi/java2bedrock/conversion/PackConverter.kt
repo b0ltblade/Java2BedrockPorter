@@ -467,7 +467,7 @@ object PackConverter {
                             isDither = false
                         }
                         // Horse armor is the equipment slot directly below the saddle.
-                        android.graphics.Canvas(horseCanvas).drawBitmap(armorSlot, 8f, 38f, paint)
+                        android.graphics.Canvas(horseCanvas).drawBitmap(armorSlot, 7f, 38f, paint)
                         bedrock["textures/gui/newgui/horse.png"] = encodePng(horseCanvas)
                         armorSlot.recycle()
                         count++
@@ -550,7 +550,7 @@ object PackConverter {
                     val bubbleShifted = IntArray(12 * 29)
                     brewing.getPixels(bubbleSource, 0, 11, 185, 0, 11, 29)
                     for (y in 0 until 29) {
-                        System.arraycopy(bubbleSource, y * 11, bubbleShifted, y * 12 + 1, 11)
+                        System.arraycopy(bubbleSource, y * 11, bubbleShifted, y * 12 + 2, 10)
                     }
                     bubbles.setPixels(bubbleShifted, 0, 12, 0, 0, 12, 29)
                     bedrock["textures/gui/newgui/brewing_bubbles.png"] = encodePng(bubbles)
@@ -1495,6 +1495,11 @@ object PackConverter {
                                 child.remove("$" + "checked_image")
                                 value.put(key, child)
                             } else if (key == "name_field@anvil.text_edit_control" && child is JSONObject) {
+                                // Keep the anvil's Java-drawn name field background only.
+                                // The common text-edit default/hover images add an unwanted
+                                // inset rectangular outline inside that field.
+                                child.remove("$" + "text_background_default")
+                                child.remove("$" + "text_background_hover")
                                 // The original 10px text-edit viewport clips the upper glyph pixels.
                                 child.put("offset", JSONArray().put(62).put(22))
                                 child.put("size", JSONArray().put(103).put(12))
