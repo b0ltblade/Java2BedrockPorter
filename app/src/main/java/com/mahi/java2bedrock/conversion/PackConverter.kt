@@ -89,15 +89,17 @@ object PackConverter {
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         applyContainerFamilyAliases(bedrock)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        val aliasedPackUiCount = aliasPackUiTextures(files, root, bedrock)
         val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
         // Use the reference pack's minimal native-screen overrides only when the
         // Java pack does not provide that container's background.
         applyReferenceFallbackScreens(files, root, bedrock, warnings)
+        val adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
         applyReferenceContainerPatches(bedrock)
         val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarLayerCount
+        val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarLayerCount + aliasedPackUiCount + adaptiveContainerUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -730,6 +732,243 @@ object PackConverter {
      * Applies the reference pack's per-screen fallback strategy while preserving
      * native Bedrock screen/control routing and dedicated container layouts.
      */
+    /**
+     * Moves Java-pack UI support textures into the converter's stable newgui
+     * namespace. The Java packs often carry small JSON nine-slice descriptors
+     * beside these images; copy those too so custom UI controls remain adaptive.
+     */
+    private fun aliasPackUiTextures(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>
+    ): Int {
+        var copied = 0
+        val sourcePrefix = "${root}assets/minecraft/textures/ui/packs_java/"
+        for ((path, bytes) in files) {
+            if (!path.startsWith(sourcePrefix)) continue
+            val relative = path.removePrefix(sourcePrefix)
+            if (!relative.endsWith(".png", true) && !relative.endsWith(".json", true)) continue
+            val target = "textures/gui/newgui/$relative"
+            if (bedrock.putIfAbsent(target, bytes) == null) copied++
+        }
+        // Also alias any support-archive assets that still use the old directory.
+        for ((path, bytes) in bedrock.toMap()) {
+            val oldPrefix = "textures/ui/packs_java/"
+            if (!path.startsWith(oldPrefix)) continue
+            val relative = path.removePrefix(oldPrefix)
+            if (!relative.endsWith(".png", true) && !relative.endsWith(".json", true)) continue
+            val target = "textures/gui/newgui/$relative"
+            if (bedrock.putIfAbsent(target, bytes) == null) copied++
+        }
+        return copied
+    }
+
+    /**
+     * Adapts the shared Java-container UI definitions to the actual assets in
+     * the selected Java pack. Optional screens and controls are only registered
+     * when their source artwork exists; absent features fall back to native
+     * Bedrock screens rather than leaving references to missing textures.
+     */
+    private fun adaptPackContainerDefinitions(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        fun hasSourceTexture(fileName: String): Boolean {
+            val bytes = files["${root}assets/minecraft/textures/gui/container/$fileName"] ?: return false
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+            val visible = hasVisiblePixel(bitmap)
+            bitmap.recycle()
+            return visible
+        }
+        fun hasUiTexture(name: String): Boolean {
+            val bytes = bedrock["textures/gui/newgui/$name.png"] ?: return false
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+            val visible = hasVisiblePixel(bitmap)
+            bitmap.recycle()
+            return visible
+        }
+        fun removeRecursively(value: Any?, keysToRemove: Set<String>) {
+            when (value) {
+                is JSONObject -> {
+                    val keys = mutableListOf<String>()
+                    val iterator = value.keys()
+                    while (iterator.hasNext()) keys += iterator.next()
+                    for (key in keys) {
+                        if (key in keysToRemove) value.remove(key) else removeRecursively(value.opt(key), keysToRemove)
+                    }
+                }
+                is JSONArray -> for (i in 0 until value.length()) removeRecursively(value.opt(i), keysToRemove)
+            }
+        }
+        fun rewriteLegacyUiPaths(value: Any?): Boolean {
+            var changed = false
+            when (value) {
+                is JSONObject -> {
+                    val keys = mutableListOf<String>()
+                    val iterator = value.keys()
+                    while (iterator.hasNext()) keys += iterator.next()
+                    for (key in keys) {
+                        val child = value.opt(key)
+                        if (child is String && child.startsWith("textures/ui/packs_java/")) {
+                            val replacement = "textures/gui/newgui/" + child.removePrefix("textures/ui/packs_java/")
+                            val pngPath = if (replacement.endsWith(".png")) replacement else "$replacement.png"
+                            if (pngPath in bedrock) {
+                                value.put(key, replacement.removeSuffix(".png"))
+                                changed = true
+                            }
+                        } else if (rewriteLegacyUiPaths(child)) changed = true
+                    }
+                }
+                is JSONArray -> {
+                    for (i in 0 until value.length()) {
+                        val child = value.opt(i)
+                        if (child is String && child.startsWith("textures/ui/packs_java/")) {
+                            val replacement = "textures/gui/newgui/" + child.removePrefix("textures/ui/packs_java/")
+                            val pngPath = if (replacement.endsWith(".png")) replacement else "$replacement.png"
+                            if (pngPath in bedrock) {
+                                value.put(i, replacement.removeSuffix(".png"))
+                                changed = true
+                            }
+                        } else if (rewriteLegacyUiPaths(child)) changed = true
+                    }
+                }
+            }
+            return changed
+        }
+
+        val definitionsPath = "ui/packs_java_containers.json"
+        val definitionsBytes = bedrock[definitionsPath]
+        var changedCount = 0
+        if (definitionsBytes != null) {
+            val definitions = runCatching { JSONObject(definitionsBytes.toString(Charsets.UTF_8)) }.getOrNull()
+            if (definitions != null) {
+                val optionalDefinitions = linkedMapOf(
+                    "cartography_table.png" to listOf("cartography_table_bg", "cartography_table_panel"),
+                    "blast_furnace.png" to listOf("blast_furnace_bg"),
+                    "grindstone.png" to listOf("grindstone_bg", "grindstone_panel"),
+                    "smithing.png" to listOf("smithing_bg", "smithing_panel"),
+                    "smoker.png" to listOf("smoker_bg"),
+                    "crafter.png" to listOf(
+                        "crafter_bg",
+                        "crafter_panel",
+                        "crafter_slot@redstone.crafter_enabled_slot_template",
+                        "crafter_disabled_button@redstone.crafter_disabled_slot"
+                    )
+                )
+                for ((sourceName, definitionNames) in optionalDefinitions) {
+                    if (!hasSourceTexture(sourceName)) {
+                        definitionNames.forEach { definitions.remove(it) }
+                    }
+                }
+
+                val hasVillager = hasSourceTexture("villager.png") || hasSourceTexture("villager2.png")
+                if (!hasVillager) {
+                    listOf(
+                        "villager_bg",
+                        "villager_panel@common.root_panel",
+                        "trade_slot_bg",
+                        "trade_slot_1@trade2.ingredient_1_item_slot",
+                        "trade_slot_2@trade2.ingredient_2_item_slot",
+                        "trade_slot_result@trade2.result_item_slot",
+                        "trade_row",
+                        "trade_scroll_inner@common.root_panel",
+                        "trade_selector",
+                        "trade_tier",
+                        "trade_toggle@trade2.trade_toggle",
+                        "trade_toggle_checked",
+                        "trade_toggle_holder",
+                        "trade_toggle_stack",
+                        "trade_toggle_unchecked",
+                        "villager_scroller"
+                    ).forEach { definitions.remove(it) }
+                    bedrock.remove("ui/trade_2_screen.json")
+                    warnings += "No visible Java villager container texture was found; custom villager/trade UI definitions were omitted."
+                } else {
+                    if (!hasSourceTexture("villager2.png")) {
+                        definitions.remove("villager_panel@common.root_panel")
+                    }
+                    if (!hasUiTexture("villager_button") ||
+                        !hasUiTexture("villager_button_hover") ||
+                        !hasUiTexture("villager_button_disabled")) {
+                        removeRecursively(definitions, setOf(
+                            "$" + "default_button_texture",
+                            "$" + "hover_button_texture",
+                            "$" + "pressed_button_texture",
+                            "$" + "locked_button_texture",
+                            "$" + "default_texture",
+                            "$" + "hover_texture",
+                            "$" + "pressed_texture",
+                            "$" + "pressed_no_hover_texture",
+                            "$" + "locked_texture"
+                        ))
+                    }
+                    if (!hasUiTexture("villager_scroller")) {
+                        removeRecursively(definitions, setOf("$" + "scroll_box_mouse_image_control"))
+                    }
+                }
+
+                if (!hasUiTexture("creative_search_field")) {
+                    definitions.remove("creative_search_field")
+                    removeRecursively(definitions, setOf("$" + "text_background_default", "$" + "text_background_hover"))
+                }
+                if (!hasUiTexture("tint")) {
+                    val tradeSlot = definitions.optJSONObject("trade_slot_bg")
+                    tradeSlot?.remove("red_tint")
+                    removeRecursively(definitions, setOf("red_tint"))
+                }
+                if (!hasUiTexture("creative_toggle_off") ||
+                    !hasUiTexture("creative_toggle_on") ||
+                    !hasUiTexture("creative_toggle_off_hover") ||
+                    !hasUiTexture("creative_toggle_on_hover")) {
+                    removeRecursively(definitions, setOf(
+                        "$" + "default_texture",
+                        "$" + "hover_texture",
+                        "$" + "pressed_texture",
+                        "$" + "pressed_no_hover_texture",
+                        "$" + "unchecked_locked_texture",
+                        "$" + "checked_locked_texture"
+                    ))
+                }
+
+                if (rewriteLegacyUiPaths(definitions)) changedCount++
+                bedrock[definitionsPath] = definitions.toString(2).toByteArray(Charsets.UTF_8)
+                changedCount++
+            } else {
+                warnings += "Could not parse ui/packs_java_containers.json for pack-specific container adaptation."
+            }
+        }
+
+        // Keep the registration file in sync with the adaptive definition file.
+        val defsPath = "ui/_ui_defs.json"
+        val defsBytes = bedrock[defsPath]
+        if (defsBytes != null && definitionsBytes != null) {
+            val uiDefs = runCatching { JSONObject(defsBytes.toString(Charsets.UTF_8)) }.getOrNull()
+            if (uiDefs != null) {
+                val list = uiDefs.optJSONArray("ui_defs") ?: JSONArray().also { uiDefs.put("ui_defs", it) }
+                val wanted = "ui/packs_java_containers.json"
+                if ((0 until list.length()).none { list.optString(it) == wanted }) {
+                    list.put(wanted)
+                    bedrock[defsPath] = uiDefs.toString(2).toByteArray(Charsets.UTF_8)
+                    changedCount++
+                }
+            }
+        }
+
+        // Rewrite only paths for which a newgui asset now exists; other vanilla
+        // Bedrock UI texture paths are intentionally left unchanged.
+        for ((path, bytes) in bedrock.toMap()) {
+            if (!path.startsWith("ui/") || !path.endsWith(".json")) continue
+            val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
+            if (rewriteLegacyUiPaths(json)) {
+                bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
+                changedCount++
+            }
+        }
+        return changedCount
+    }
+
     private fun applyReferenceFallbackScreens(
         files: Map<String, ByteArray>,
         root: String,
