@@ -1020,7 +1020,11 @@ object PackConverter {
             "textures/ui/packs_java/furnace_flame" to "textures/gui/newgui/furnace_flame",
             "textures/ui/packs_java/furnace_arrow" to "textures/gui/newgui/furnace_arrow",
             "textures/ui/packs_java/brewing_arrow" to "textures/gui/newgui/brewing_arrow",
-            "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles"
+            "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles",
+            // The support template includes a custom fuel-bar path, but Java's
+            // brewing atlas crop at that location is transparent. Keep Bedrock's
+            // native progress texture instead of redirecting it to an empty PNG.
+            "textures/gui/newgui/brewing_fuel" to "textures/ui/brewing_fuel_bar_full"
         )
         fun remapProgressTextures(value: Any?): Boolean {
             var changed = false
