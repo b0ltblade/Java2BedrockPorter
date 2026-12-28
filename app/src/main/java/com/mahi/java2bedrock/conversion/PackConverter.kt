@@ -95,6 +95,7 @@ object PackConverter {
         // Java pack does not provide that container's background.
         applyReferenceFallbackScreens(files, root, bedrock, warnings)
         val adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
+        removeCustomVillagerUi(bedrock)
         applyReferenceContainerPatches(bedrock)
         val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
@@ -227,22 +228,16 @@ object PackConverter {
         return converted
     }
 
-    /** Reuses compatible furnace-family canvases and indicators only when specialized assets are absent. */
+    /** Blast furnace and smoker intentionally use the regular furnace UI assets. */
     private fun applyContainerFamilyAliases(bedrock: MutableMap<String, ByteArray>) {
-        val aliases = mapOf(
-            "textures/gui/newgui/blast_furnace.png" to "textures/gui/newgui/furnace.png",
-            "textures/gui/newgui/smoker.png" to "textures/gui/newgui/furnace.png",
-            "textures/gui/newgui/blast_furnace_arrow.png" to "textures/gui/newgui/furnace_arrow.png",
-            "textures/gui/newgui/blast_furnace_flame.png" to "textures/gui/newgui/furnace_flame.png",
-            "textures/gui/newgui/smoker_arrow.png" to "textures/gui/newgui/furnace_arrow.png",
-            "textures/gui/newgui/smoker_flame.png" to "textures/gui/newgui/furnace_flame.png"
-        )
-        for ((target, source) in aliases) {
-            if (target !in bedrock) {
-                val bytes = bedrock[source]
-                if (bytes != null) bedrock[target] = bytes
-            }
-        }
+        listOf(
+            "textures/gui/newgui/blast_furnace.png",
+            "textures/gui/newgui/smoker.png",
+            "textures/gui/newgui/blast_furnace_arrow.png",
+            "textures/gui/newgui/blast_furnace_flame.png",
+            "textures/gui/newgui/smoker_arrow.png",
+            "textures/gui/newgui/smoker_flame.png"
+        ).forEach { bedrock.remove(it) }
     }
 
     /**
@@ -379,7 +374,6 @@ object PackConverter {
             Triple("anvil.png", "anvil.png", 176 to 166),
             Triple("beacon.png", "beacon.png", 230 to 219),
             Triple("cartography_table.png", "cartography_table.png", 176 to 166),
-            Triple("blast_furnace.png", "blast_furnace.png", 176 to 166),
             Triple("brewing_stand.png", "brewing_stand.png", 176 to 166),
             Triple("crafting_table.png", "crafting_table.png", 176 to 166),
             Triple("dispenser.png", "dispenser.png", 176 to 166),
@@ -394,7 +388,6 @@ object PackConverter {
             Triple("horse.png", "horse.png", 176 to 166),
             Triple("inventory.png", "inventory.png", 176 to 166),
             Triple("shulker_box.png", "shulker_box.png", 176 to 167),
-            Triple("smoker.png", "smoker.png", 176 to 166),
             Triple("generic_54.png", "large_chest.png", 176 to 222)
         )
         var count = 0
@@ -444,28 +437,6 @@ object PackConverter {
             bitmap.recycle()
             count++
         }
-        // Java packs use two distinct villager canvases. The legacy villager.png
-        // is cropped to the 176px layout; villager2.png supplies the wider 276px
-        // trade panel when present. Do not stretch the legacy texture to fill it.
-        val villager2Bytes = files[prefix + "villager2.png"]
-        val villagerBytes = files[prefix + "villager.png"]
-        val villagerSourceBytes = villager2Bytes ?: villagerBytes
-        if (villagerSourceBytes != null) {
-            val villager = BitmapFactory.decodeByteArray(villagerSourceBytes, 0, villagerSourceBytes.size)
-            if (villager != null) {
-                val targetWidth = if (villager2Bytes != null) 276 else 176
-                if (villager.width >= targetWidth && villager.height >= 166 && hasVisiblePixel(villager)) {
-                    val crop = Bitmap.createBitmap(villager, 0, 0, targetWidth, 166)
-                    bedrock["textures/gui/newgui/villager.png"] = encodePng(crop)
-                    crop.recycle()
-                    count++
-                } else {
-                    warnings += "Villager texture is smaller than its expected " + targetWidth + " x 166 canvas or fully transparent; it was skipped."
-                }
-                villager.recycle()
-            }
-        }
-
         val horseBytes = files[prefix + "horse.png"]
         if (horseBytes != null) {
             val horseBitmap = BitmapFactory.decodeByteArray(horseBytes, 0, horseBytes.size)
@@ -573,29 +544,6 @@ object PackConverter {
             }
         }
 
-        // Java's widgets atlas contains the trade-button states used by modern
-        // villager screens. Keep these in newgui so the adaptive JSON can refer
-        // to them without depending on the old textures/ui/packs_java namespace.
-        val widgetsBytes = files["${root}assets/minecraft/textures/gui/widgets.png"]
-        if (widgetsBytes != null && hasSourceTextureForContainer(files, root, "villager.png")) {
-            val widgets = BitmapFactory.decodeByteArray(widgetsBytes, 0, widgetsBytes.size)
-            if (widgets != null) {
-                if (widgets.width >= 200 && widgets.height >= 106) {
-                    val disabled = Bitmap.createBitmap(widgets, 0, 46, 200, 20)
-                    val normal = Bitmap.createBitmap(widgets, 0, 66, 200, 20)
-                    val hover = Bitmap.createBitmap(widgets, 0, 86, 200, 20)
-                    bedrock["textures/gui/newgui/villager_button_disabled.png"] = encodePng(disabled)
-                    bedrock["textures/gui/newgui/villager_button.png"] = encodePng(normal)
-                    bedrock["textures/gui/newgui/villager_button_hover.png"] = encodePng(hover)
-                    disabled.recycle()
-                    normal.recycle()
-                    hover.recycle()
-                    count += 3
-                }
-                widgets.recycle()
-            }
-        }
-
         // Creative inventory pieces are separate regions in Java 1.8.9's GUI atlases.
         val tabsBytes = files[prefix + "creative_inventory/tabs.png"]
         if (tabsBytes != null) {
@@ -665,13 +613,6 @@ object PackConverter {
                     bedrock["textures/gui/newgui/creative_scroller.png"] = encodePng(scroller)
                     scroller.recycle()
                     count++
-                }
-                if (hasSourceTextureForContainer(files, root, "villager.png")) {
-                    val scrollerBytes = bedrock["textures/gui/newgui/creative_scroller.png"]
-                    if (scrollerBytes != null) {
-                        bedrock["textures/gui/newgui/villager_scroller.png"] = scrollerBytes
-                        count++
-                    }
                 }
                 tabs.recycle()
             }
@@ -745,6 +686,8 @@ object PackConverter {
         extractCrop("beacon.png", 112, 220, 18, 18, "beacon_cancel.png")
         extractCrop("creative_inventory/tab_items.png", 8, 17, 18, 18, "creative_slot.png")
         extractCrop("anvil.png", 26, 46, 18, 18, "fallback_slot.png")
+        // Horse armor has no corresponding Java 1.8.9 slot; reuse the same Java-derived slot frame.
+        bedrock["textures/gui/newgui/fallback_slot.png"]?.let { bedrock["textures/gui/newgui/horse_armor_slot.png"] = it; count++ }
         // This is the Java furnace output-slot crop; in four of the five
         // reference packs it is pixel-identical to the crafting-table crop.
         extractCrop("furnace.png", 111, 30, 26, 26, "fallback_output_slot.png")
@@ -799,6 +742,7 @@ object PackConverter {
         for ((path, bytes) in files) {
             if (!path.startsWith(sourcePrefix)) continue
             val relative = path.removePrefix(sourcePrefix)
+            if (relative.contains("villager", true) || relative.contains("trade", true)) continue
             if (!relative.endsWith(".png", true) && !relative.endsWith(".json", true)) continue
             val target = "textures/gui/newgui/$relative"
             if (bedrock.putIfAbsent(target, bytes) == null) copied++
@@ -898,10 +842,8 @@ object PackConverter {
             if (definitions != null) {
                 val optionalDefinitions = linkedMapOf(
                     "cartography_table.png" to listOf("cartography_table_bg", "cartography_table_panel"),
-                    "blast_furnace.png" to listOf("blast_furnace_bg"),
                     "grindstone.png" to listOf("grindstone_bg", "grindstone_panel"),
                     "smithing.png" to listOf("smithing_bg", "smithing_panel"),
-                    "smoker.png" to listOf("smoker_bg"),
                     "crafter.png" to listOf(
                         "crafter_bg",
                         "crafter_panel",
@@ -915,7 +857,8 @@ object PackConverter {
                     }
                 }
 
-                val hasVillager = hasSourceTexture("villager.png") || hasSourceTexture("villager2.png")
+                // The legacy villager UI is intentionally not adapted; Bedrock owns that screen.
+                val hasVillager = false
                 if (!hasVillager) {
                     listOf(
                         "villager_bg",
@@ -1025,6 +968,28 @@ object PackConverter {
                     }
                     return changed
                 }
+                // Horse armor slot is absent in Java 1.8.9; use a Java-derived generic slot frame.
+                definitions.put("horse_armor_slot", JSONObject()
+                    .put("type", "image")
+                    .put("texture", "textures/gui/newgui/horse_armor_slot")
+                    .put("size", JSONArray().put(18).put(18)))
+                fun patchHorseEquipment(value: Any?) {
+                    when (value) {
+                        is JSONObject -> {
+                            val keys = mutableListOf<String>()
+                            val iterator = value.keys()
+                            while (iterator.hasNext()) keys += iterator.next()
+                            for (key in keys) {
+                                val child = value.opt(key)
+                                if (key == "equipment@horse.equip_panel" && child is JSONObject) {
+                                    child.put("$" + "background_images", "packs_java.horse_armor_slot")
+                                } else patchHorseEquipment(child)
+                            }
+                        }
+                        is JSONArray -> for (i in 0 until value.length()) patchHorseEquipment(value.opt(i))
+                    }
+                }
+                patchHorseEquipment(definitions.opt("horse_panel"))
                 if (replaceVillagerFallbacks(definitions)) changedCount++
                 if (rewriteLegacyUiPaths(definitions)) changedCount++
                 bedrock[definitionsPath] = definitions.toString(2).toByteArray(Charsets.UTF_8)
@@ -1072,8 +1037,6 @@ object PackConverter {
                     "cartography_table_bg" to "cartography_table.png",
                     "smithing_bg" to "smithing.png",
                     "crafter_bg" to "crafter.png",
-                    "blast_furnace_bg" to "blast_furnace.png",
-                    "smoker_bg" to "smoker.png",
                     "hopper_bg" to "hopper.png",
                     "horse_bg" to "horse.png",
                     "inventory_bg" to "inventory.png"
@@ -1148,6 +1111,56 @@ object PackConverter {
             }
         }
         return changedCount
+    }
+
+    /** Leaves all villager/trade screens to Bedrock's native UI, regardless of Java assets. */
+    private fun removeCustomVillagerUi(bedrock: MutableMap<String, ByteArray>) {
+        fun removeKeys(value: Any?) {
+            when (value) {
+                is JSONObject -> {
+                    val keys = mutableListOf<String>()
+                    val iterator = value.keys()
+                    while (iterator.hasNext()) keys += iterator.next()
+                    for (key in keys) {
+                        if (key.contains("villager", true) || key.contains("trade", true)) value.remove(key)
+                        else removeKeys(value.opt(key))
+                    }
+                }
+                is JSONArray -> for (i in 0 until value.length()) removeKeys(value.opt(i))
+            }
+        }
+        val definitionsPath = "ui/packs_java_containers.json"
+        bedrock[definitionsPath]?.let { bytes ->
+            runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()?.let { json ->
+                removeKeys(json)
+                bedrock[definitionsPath] = json.toString(2).toByteArray(Charsets.UTF_8)
+            }
+        }
+        val defsPath = "ui/_ui_defs.json"
+        bedrock[defsPath]?.let { bytes ->
+            runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()?.let { json ->
+                val list = json.optJSONArray("ui_defs")
+                if (list != null) {
+                    for (i in list.length() - 1 downTo 0) {
+                        val entry = list.optString(i)
+                        if (entry.contains("villager", true) || entry.contains("trade", true)) list.remove(i)
+                    }
+                    bedrock[defsPath] = json.toString(2).toByteArray(Charsets.UTF_8)
+                }
+            }
+        }
+        val uiFiles = bedrock.keys.filter { path ->
+            path.startsWith("ui/") && path.endsWith(".json") &&
+                (path.substringAfterLast('/').contains("villager", true) ||
+                 path.substringAfterLast('/').contains("trade", true))
+        }
+        uiFiles.forEach { bedrock.remove(it) }
+        val uiTextures = bedrock.keys.filter { path ->
+            path.startsWith("textures/gui/newgui/") &&
+                (path.substringAfterLast('/').contains("villager", true) ||
+                 path.substringAfterLast('/').contains("trade", true))
+        }
+        uiTextures.forEach { bedrock.remove(it) }
     }
 
     private fun applyReferenceFallbackScreens(
@@ -1632,6 +1645,11 @@ object PackConverter {
         draw(0, regionHeight - bottom, left, bottom, 0, top + 1)
         draw(regionWidth - right, regionHeight - bottom, right, bottom, left + 1, top + 1)
         draw(centerX, regionHeight - bottom, 1, bottom, left, top + 1)
+        // Fill the one-pixel middle row across both side borders. Without these
+        // pixels the expanded fallback panel leaves a visible gap at container edges.
+        val middleY = regionHeight / 2
+        draw(0, middleY, left, 1, 0, top)
+        draw(regionWidth - right, middleY, right, 1, left + 1, top)
         return output
     }
 
