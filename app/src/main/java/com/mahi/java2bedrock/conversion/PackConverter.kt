@@ -1489,10 +1489,31 @@ object PackConverter {
         )
         var added = 0
         for ((path, jsonText) in metadata) {
-            if (path !in bedrock) {
+            if (path != "textures/gui/newgui/fallback_panel.json" && path !in bedrock) {
                 bedrock[path] = jsonText.toByteArray(Charsets.UTF_8)
                 added++
             }
+        }
+        val panelBytes = bedrock["textures/gui/newgui/fallback_panel.png"]
+        if (panelBytes != null) {
+            val panel = BitmapFactory.decodeByteArray(panelBytes, 0, panelBytes.size)
+            if (panel != null) {
+                val left = (panel.width - 1) / 2
+                val right = left
+                val bottom = left
+                val top = panel.height - bottom - 1
+                val panelMetadata = JSONObject()
+                    .put("nineslice_size", JSONArray().put(left).put(top).put(right).put(bottom))
+                    .put("base_size", JSONArray().put(panel.width).put(panel.height))
+                bedrock["textures/gui/newgui/fallback_panel.json"] =
+                    panelMetadata.toString().toByteArray(Charsets.UTF_8)
+                panel.recycle()
+                added++
+            }
+        } else if ("textures/gui/newgui/fallback_panel.json" !in bedrock) {
+            bedrock["textures/gui/newgui/fallback_panel.json"] =
+                metadata.getValue("textures/gui/newgui/fallback_panel.json").toByteArray(Charsets.UTF_8)
+            added++
         }
         return added
     }
