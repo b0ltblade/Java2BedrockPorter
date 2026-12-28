@@ -1527,7 +1527,53 @@ object PackConverter {
     private fun createFallbackPanel(source: Bitmap, regionWidth: Int, regionHeight: Int): Bitmap? {
         if (regionWidth < 176 || regionHeight < 166 ||
             source.width < regionWidth || source.height < regionHeight) return null
-        val output = Bitmap.createBitmap(15, 18, Bitmap.Config.ARGB_8888)
+
+        // Detect the border style from a small corner sample rather than forcing
+        // every pack into the same 15x18 nine-slice. The corner's transparency
+        // and palette complexity distinguish thin, classic and ornate frames.
+        val sampleWidth = minOf(16, source.width)
+        val sampleHeight = minOf(18, source.height)
+        val sample = IntArray(sampleWidth * sampleHeight)
+        source.getPixels(sample, 0, sampleWidth, 0, 0, sampleWidth, sampleHeight)
+        val colors = HashSet<Int>()
+        var transparentPixels = 0
+        for (pixel in sample) {
+            colors += pixel
+            if (android.graphics.Color.alpha(pixel) == 0) transparentPixels++
+        }
+        val uniqueColors = colors.size
+        val left: Int
+        val top: Int
+        val bottom: Int
+        when {
+            transparentPixels >= 200 && uniqueColors <= 3 -> {
+                left = 4
+                top = 4
+                bottom = 4
+            }
+            transparentPixels >= 200 -> {
+                left = 2
+                top = 2
+                bottom = 2
+            }
+            transparentPixels < 10 -> {
+                left = 4
+                top = 4
+                bottom = 4
+            }
+            uniqueColors > 20 -> {
+                left = 7
+                top = 8
+                bottom = 7
+            }
+            else -> {
+                left = 7
+                top = 10
+                bottom = 7
+            }
+        }
+        val right = left
+        val output = Bitmap.createBitmap(left + right + 1, top + bottom + 1, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(output)
         val paint = android.graphics.Paint().apply {
             isAntiAlias = false
@@ -1542,12 +1588,13 @@ object PackConverter {
                 paint
             )
         }
-        draw(0, 0, 7, 11, 0, 0)
-        draw(regionWidth - 7, 0, 7, 11, 8, 0)
-        draw(regionWidth / 2 - 1, 0, 1, 11, 7, 0)
-        draw(0, regionHeight - 7, 7, 7, 0, 11)
-        draw(regionWidth - 7, regionHeight - 7, 7, 7, 8, 11)
-        draw(regionWidth / 2 - 1, regionHeight - 7, 1, 7, 7, 11)
+        val centerX = regionWidth / 2 - 1
+        draw(0, 0, left, top, 0, 0)
+        draw(regionWidth - right, 0, right, top, left + 1, 0)
+        draw(centerX, 0, 1, top, left, 0)
+        draw(0, regionHeight - bottom, left, bottom, 0, top + 1)
+        draw(regionWidth - right, regionHeight - bottom, right, bottom, left + 1, top + 1)
+        draw(centerX, regionHeight - bottom, 1, bottom, left, top + 1)
         return output
     }
 
