@@ -936,7 +936,7 @@ object PackConverter {
                     if (!hasUiTexture("villager_button") ||
                         !hasUiTexture("villager_button_hover") ||
                         !hasUiTexture("villager_button_disabled")) {
-                        removeRecursively(definitions, setOf(
+                        val buttonTextureKeys = setOf(
                             "$" + "default_button_texture",
                             "$" + "hover_button_texture",
                             "$" + "pressed_button_texture",
@@ -946,7 +946,9 @@ object PackConverter {
                             "$" + "pressed_texture",
                             "$" + "pressed_no_hover_texture",
                             "$" + "locked_texture"
-                        ))
+                        )
+                        removeRecursively(definitions.opt("villager_panel@common.root_panel"), buttonTextureKeys)
+                        removeRecursively(definitions.opt("trade_toggle@trade2.trade_toggle"), buttonTextureKeys)
                     }
                     if (!hasUiTexture("villager_scroller")) {
                         removeRecursively(definitions, setOf("$" + "scroll_box_mouse_image_control"))
@@ -966,16 +968,56 @@ object PackConverter {
                     !hasUiTexture("creative_toggle_on") ||
                     !hasUiTexture("creative_toggle_off_hover") ||
                     !hasUiTexture("creative_toggle_on_hover")) {
-                    removeRecursively(definitions, setOf(
+                    val toggleTextureKeys = setOf(
                         "$" + "default_texture",
                         "$" + "hover_texture",
                         "$" + "pressed_texture",
                         "$" + "pressed_no_hover_texture",
                         "$" + "unchecked_locked_texture",
                         "$" + "checked_locked_texture"
-                    ))
+                    )
+                    removeRecursively(definitions.opt("furnace_filter_toggle_holder"), toggleTextureKeys)
+                    removeRecursively(definitions.opt("creative_tab_content"), toggleTextureKeys)
+                    removeRecursively(definitions.opt("furnace_tab_content"), toggleTextureKeys)
                 }
 
+                // These are Bedrock-native equivalents for optional villager
+                // progress/arrow artwork not present in legacy Java GUI atlases.
+                val villagerFallbacks = mapOf(
+                    "textures/gui/newgui/villager_arrow" to "textures/ui/arrow_active",
+                    "textures/gui/newgui/villager_arrow_out" to "textures/ui/arrow_active",
+                    "textures/gui/newgui/villager_xp_bg" to "textures/ui/experiencebarempty",
+                    "textures/gui/newgui/villager_xp_current" to "textures/ui/experiencebarfull",
+                    "textures/gui/newgui/villager_xp_result" to "textures/ui/experiencebarfull"
+                )
+                fun replaceVillagerFallbacks(value: Any?): Boolean {
+                    var changed = false
+                    when (value) {
+                        is JSONObject -> {
+                            val keys = mutableListOf<String>()
+                            val iterator = value.keys()
+                            while (iterator.hasNext()) keys += iterator.next()
+                            for (key in keys) {
+                                val child = value.opt(key)
+                                if (child is String && villagerFallbacks.containsKey(child)) {
+                                    value.put(key, villagerFallbacks.getValue(child))
+                                    changed = true
+                                } else if (replaceVillagerFallbacks(child)) changed = true
+                            }
+                        }
+                        is JSONArray -> {
+                            for (i in 0 until value.length()) {
+                                val child = value.opt(i)
+                                if (child is String && villagerFallbacks.containsKey(child)) {
+                                    value.put(i, villagerFallbacks.getValue(child))
+                                    changed = true
+                                } else if (replaceVillagerFallbacks(child)) changed = true
+                            }
+                        }
+                    }
+                    return changed
+                }
+                if (replaceVillagerFallbacks(definitions)) changedCount++
                 if (rewriteLegacyUiPaths(definitions)) changedCount++
                 bedrock[definitionsPath] = definitions.toString(2).toByteArray(Charsets.UTF_8)
                 changedCount++
