@@ -1026,6 +1026,77 @@ object PackConverter {
             }
         }
 
+        // The base container.json is a second layer of the UI system. Adapt
+        // its Java-specific backgrounds as well, while retaining the native
+        // control trees and focus bindings for containers without source artwork.
+        val baseContainerPath = "ui/container.json"
+        val baseContainerBytes = bedrock[baseContainerPath]
+        if (baseContainerBytes != null) {
+            val baseContainer = runCatching {
+                JSONObject(baseContainerBytes.toString(Charsets.UTF_8))
+            }.getOrNull()
+            if (baseContainer != null) {
+                val backgroundSources = mapOf(
+                    "anvil_bg" to "anvil.png",
+                    "beacon_bg" to "beacon.png",
+                    "brewing_stand_bg" to "brewing_stand.png",
+                    "crafting_table_bg" to "crafting_table.png",
+                    "dispenser_bg" to "dispenser.png",
+                    "enchanting_bg" to "enchanting_table.png",
+                    "furnace_bg" to "furnace.png",
+                    "grindstone_bg" to "grindstone.png",
+                    "cartography_table_bg" to "cartography_table.png",
+                    "smithing_bg" to "smithing.png",
+                    "crafter_bg" to "crafter.png",
+                    "blast_furnace_bg" to "blast_furnace.png",
+                    "smoker_bg" to "smoker.png",
+                    "hopper_bg" to "hopper.png",
+                    "horse_bg" to "horse.png",
+                    "inventory_bg" to "inventory.png"
+                )
+                val missingBackgrounds = mutableSetOf<String>()
+                for ((definition, sourceName) in backgroundSources) {
+                    if (!hasSourceTexture(sourceName)) {
+                        val background = baseContainer.optJSONObject(definition) ?: continue
+                        background.put("texture", "textures/gui/newgui/fallback_panel")
+                        missingBackgrounds += "packs_java.$definition"
+                    }
+                }
+                if (missingBackgrounds.isNotEmpty()) {
+                    fun patchMissingBackgrounds(value: Any?) {
+                        when (value) {
+                            is JSONObject -> {
+                                val keys = mutableListOf<String>()
+                                val iterator = value.keys()
+                                while (iterator.hasNext()) keys += iterator.next()
+                                for (key in keys) {
+                                    val child = value.opt(key)
+                                    if (child is String && child in missingBackgrounds) {
+                                        value.put(key, "packs_java.fallback_panel")
+                                        if (key == "$" + "dialog_background") {
+                                            value.put("$" + "background_images", "packs_java.fallback_cell")
+                                        }
+                                    } else {
+                                        patchMissingBackgrounds(child)
+                                    }
+                                }
+                            }
+                            is JSONArray -> for (i in 0 until value.length()) patchMissingBackgrounds(value.opt(i))
+                        }
+                    }
+                    patchMissingBackgrounds(baseContainer)
+                    warnings += "Container JSON backgrounds were adapted to fallback panels for missing Java textures: " +
+                        missingBackgrounds.joinToString()
+                }
+                if (rewriteLegacyUiPaths(baseContainer) || missingBackgrounds.isNotEmpty()) {
+                    bedrock[baseContainerPath] = baseContainer.toString(2).toByteArray(Charsets.UTF_8)
+                    changedCount++
+                }
+            } else {
+                warnings += "Could not parse ui/container.json for pack-specific container adaptation."
+            }
+        }
+
         // Keep the registration file in sync with the adaptive definition file.
         val defsPath = "ui/_ui_defs.json"
         val defsBytes = bedrock[defsPath]
