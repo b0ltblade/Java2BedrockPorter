@@ -385,7 +385,6 @@ object PackConverter {
             Triple("inventory.png", "inventory.png", 176 to 166),
             Triple("shulker_box.png", "shulker_box.png", 176 to 167),
             Triple("smoker.png", "smoker.png", 176 to 166),
-            Triple("villager.png", "villager.png", 276 to 166),
             Triple("generic_54.png", "large_chest.png", 176 to 222)
         )
         var count = 0
@@ -399,18 +398,6 @@ object PackConverter {
             }
             val width = dimensions.first
             val height = dimensions.second
-            if (sourceName == "villager.png" && bitmap.width >= 256 && bitmap.height >= height) {
-                // Java 1.8.9's villager canvas is 256px wide; the Bedrock layout reserves
-                // a slightly wider trade panel, so preserve the full source and scale it.
-                val sourceCrop = Bitmap.createBitmap(bitmap, 0, 0, 256, height)
-                val scaled = Bitmap.createScaledBitmap(sourceCrop, width, height, false)
-                bedrock["textures/gui/newgui/$targetName"] = encodePng(scaled)
-                scaled.recycle()
-                sourceCrop.recycle()
-                bitmap.recycle()
-                count++
-                continue
-            }
             if (bitmap.width < width || bitmap.height < height) {
                 warnings += "Container texture $sourceName is smaller than the manual-port canvas $width x $height; it was skipped."
                 bitmap.recycle()
@@ -447,6 +434,28 @@ object PackConverter {
             bitmap.recycle()
             count++
         }
+        // Java packs use two distinct villager canvases. The legacy villager.png
+        // is cropped to the 176px layout; villager2.png supplies the wider 276px
+        // trade panel when present. Do not stretch the legacy texture to fill it.
+        val villager2Bytes = files[prefix + "villager2.png"]
+        val villagerBytes = files[prefix + "villager.png"]
+        val villagerSourceBytes = villager2Bytes ?: villagerBytes
+        if (villagerSourceBytes != null) {
+            val villager = BitmapFactory.decodeByteArray(villagerSourceBytes, 0, villagerSourceBytes.size)
+            if (villager != null) {
+                val targetWidth = if (villager2Bytes != null) 276 else 176
+                if (villager.width >= targetWidth && villager.height >= 166 && hasVisiblePixel(villager)) {
+                    val crop = Bitmap.createBitmap(villager, 0, 0, targetWidth, 166)
+                    bedrock["textures/gui/newgui/villager.png"] = encodePng(crop)
+                    crop.recycle()
+                    count++
+                } else {
+                    warnings += "Villager texture is smaller than its expected " + targetWidth + " x 166 canvas or fully transparent; it was skipped."
+                }
+                villager.recycle()
+            }
+        }
+
         val horseBytes = files[prefix + "horse.png"]
         if (horseBytes != null) {
             val horseBitmap = BitmapFactory.decodeByteArray(horseBytes, 0, horseBytes.size)
@@ -520,10 +529,7 @@ object PackConverter {
                     val bubbles = Bitmap.createBitmap(brewing, 185, 0, 12, 29)
                     bedrock["textures/gui/newgui/brewing_bubbles.png"] = encodePng(bubbles)
                     bubbles.recycle()
-                    val fuel = Bitmap.createBitmap(brewing, 185, 29, 18, 4)
-                    bedrock["textures/gui/newgui/brewing_fuel.png"] = encodePng(fuel)
-                    fuel.recycle()
-                    count += 3
+                    count += 2
                 }
                 brewing.recycle()
             }
@@ -606,22 +612,22 @@ object PackConverter {
             }
         }
 
-        // The generic fallback panel is assembled from this Java pack's own
-        // chest container background (generic_54.png). Keep the established
-        // 176x166 source region and the exact same corner/edge crop dimensions.
-        val chestBytes = files[prefix + "generic_54.png"]
-        if (chestBytes != null) {
-            val chest = BitmapFactory.decodeByteArray(chestBytes, 0, chestBytes.size)
-            if (chest != null) {
-                val panel = createFallbackPanel(chest, 176, 166)
+        // Build the generic fallback from the reconstructed small-chest canvas,
+        // not the raw three-row generic_54 atlas. This aligns its corner samples
+        // with the compact chest artwork reused by shulker container UI.
+        val smallChestBytes = bedrock["textures/gui/newgui/small_chest.png"]
+        if (smallChestBytes != null) {
+            val smallChest = BitmapFactory.decodeByteArray(smallChestBytes, 0, smallChestBytes.size)
+            if (smallChest != null) {
+                val panel = createFallbackPanel(smallChest, 176, 167)
                 if (panel != null) {
                     bedrock["textures/gui/newgui/fallback_panel.png"] = encodePng(panel)
                     panel.recycle()
                     count++
                 } else {
-                    warnings += "Could not assemble fallback_panel.png from generic_54.png."
+                    warnings += "Could not assemble fallback_panel.png from the reconstructed small_chest.png."
                 }
-                chest.recycle()
+                smallChest.recycle()
             }
         }
 
@@ -1014,8 +1020,7 @@ object PackConverter {
             "textures/ui/packs_java/furnace_flame" to "textures/gui/newgui/furnace_flame",
             "textures/ui/packs_java/furnace_arrow" to "textures/gui/newgui/furnace_arrow",
             "textures/ui/packs_java/brewing_arrow" to "textures/gui/newgui/brewing_arrow",
-            "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles",
-            "textures/ui/brewing_fuel_bar_full" to "textures/gui/newgui/brewing_fuel"
+            "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles"
         )
         fun remapProgressTextures(value: Any?): Boolean {
             var changed = false
