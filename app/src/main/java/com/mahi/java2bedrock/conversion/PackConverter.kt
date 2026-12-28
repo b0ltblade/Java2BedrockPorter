@@ -178,6 +178,12 @@ object PackConverter {
             val namespace = parts[1]
             val category = parts[3]
             val tail = parts.drop(4).joinToString("/")
+            // These legacy GUI assets are intentionally not emitted: villager UI stays native,
+            // and blast furnace/smoker screens share the regular furnace UI assets.
+            if (namespace == "minecraft" && category == "gui" && tail.startsWith("container/")) {
+                val fileName = tail.substringAfterLast('/')
+                if (fileName in setOf("villager.png", "villager2.png", "blast_furnace.png", "smoker.png")) continue
+            }
             // Wearable armor has dedicated Bedrock filenames and is handled by convertArmor().
             if (namespace == "minecraft" && category == "models" && tail.startsWith("armor/")) continue
             val bedrockCategory = when (category) {
@@ -1166,7 +1172,7 @@ object PackConverter {
         }
         uiFiles.forEach { bedrock.remove(it) }
         val uiTextures = bedrock.keys.filter { path ->
-            path.startsWith("textures/gui/newgui/") &&
+            path.startsWith("textures/gui/") &&
                 (path.substringAfterLast('/').contains("villager", true) ||
                  path.substringAfterLast('/').contains("trade", true))
         }
