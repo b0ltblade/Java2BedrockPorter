@@ -861,6 +861,11 @@ object PackConverter {
                 listOf("blast_furnace_bg", "smoker_bg").forEach { name ->
                     definitions.optJSONObject(name)?.put("texture", "textures/gui/newgui/furnace")
                 }
+                if (!hasSourceTexture("furnace.png")) {
+                    listOf("furnace_bg", "blast_furnace_bg", "smoker_bg").forEach { name ->
+                        definitions.optJSONObject(name)?.put("texture", "textures/gui/newgui/fallback_panel")
+                    }
+                }
 
                 // The legacy villager UI is intentionally not adapted; Bedrock owns that screen.
                 val hasVillager = false
@@ -1656,6 +1661,7 @@ object PackConverter {
         val middleY = regionHeight / 2
         draw(0, middleY, left, 1, 0, top)
         draw(regionWidth - right, middleY, right, 1, left + 1, top)
+        draw(centerX, middleY, 1, 1, left, top)
         return output
     }
 
