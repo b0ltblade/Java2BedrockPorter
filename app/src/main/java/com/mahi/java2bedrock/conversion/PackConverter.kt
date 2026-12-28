@@ -484,16 +484,16 @@ object PackConverter {
             val generic = BitmapFactory.decodeByteArray(genericBytes, 0, genericBytes.size)
             if (generic != null) {
                 if (generic.width >= 176 && generic.height >= 222) {
-                    // Reassemble the 3-row chest canvas exactly as in the manual port:
-                    // source rows 0..71, 88..89, 106..107, 124..132 and 140..221.
+                    // Reassemble the compact small-chest layout from three
+                    // source bands: rows 0..70, 126..139, and 140..221.
+                    // This row mapping was pixel-verified against all five reference
+                    // ports and avoids the pack-dependent separator-line artifacts.
                     val sourcePixels = IntArray(176 * 222)
                     generic.getPixels(sourcePixels, 0, 176, 0, 0, 176, 222)
                     val targetPixels = IntArray(176 * 167)
                     val segments = arrayOf(
-                        intArrayOf(0, 0, 72),
-                        intArrayOf(88, 72, 2),
-                        intArrayOf(106, 74, 2),
-                        intArrayOf(124, 76, 9),
+                        intArrayOf(0, 0, 71),
+                        intArrayOf(126, 71, 14),
                         intArrayOf(140, 85, 82)
                     )
                     for ((sourceY, targetY, height) in segments) {
