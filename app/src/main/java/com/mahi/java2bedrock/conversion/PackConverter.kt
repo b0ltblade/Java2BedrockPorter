@@ -85,6 +85,11 @@ object PackConverter {
 
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
+        // These advanced item/UI conversions read source assets directly and do not alter container conversion.
+        val itemBackgroundFixCount = removeItemCornerColor(bedrock)
+        val potionEffectIconCount = convertPotionEffectIcons(files, root, bedrock, warnings)
+        val advancedIconCount = convertXpAndCrosshair(files, root, bedrock, warnings)
+        val potionTextureCount = generatePotionVariants(bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         applyContainerFamilyAliases(bedrock)
@@ -135,6 +140,10 @@ object PackConverter {
             appendLine("Java2Bedrock Porter 0.2.0")
             appendLine("Source pack format: $sourceVersion")
             appendLine("Converted PNG textures: $textureCount")
+            appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
+            appendLine("Potion-effect icons extracted: $potionEffectIconCount")
+            appendLine("XP/crosshair UI assets generated: $advancedIconCount")
+            appendLine("Potion texture variants generated: $potionTextureCount")
             appendLine("Converted OGG sound files: ${soundResult.first}")
             appendLine("Converted language files: $languageCount")
             appendLine("Converted font images: $fontCount")
@@ -1963,6 +1972,256 @@ object PackConverter {
      * Maps Java font atlases into Bedrock's separate font directory.
      * The ASCII atlas is named default8.png by Bedrock.
      */
+    /**
+     * Swim Pack Porter sampled the bottom-right pixel of every texture in
+     * textures/items and made every exact match fully transparent. This keeps
+     * that color-key behavior but fixes its swapped x/y lookup and only applies
+     * it when an opaque corner color is repeated enough to plausibly be a
+     * deliberate flat background. Existing transparent pixels are untouched.
+     */
+    private fun removeItemCornerColor(bedrock: MutableMap<String, ByteArray>): Int {
+        var cleaned = 0
+        for ((path, bytes) in bedrock.toMap()) {
+            if (!path.startsWith("textures/items/") || !path.endsWith(".png", true)) continue
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+            if (bitmap.width < 2 || bitmap.height < 2) {
+                bitmap.recycle()
+                continue
+            }
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            val key = pixels[pixels.lastIndex]
+            val alpha = (key ushr 24) and 0xff
+            if (alpha < 250) {
+                bitmap.recycle()
+                continue
+            }
+            val matches = pixels.count { it == key }
+            val minimumMatches = maxOf(4, pixels.size / 100)
+            if (matches < minimumMatches) {
+                bitmap.recycle()
+                continue
+            }
+            var changed = false
+            for (i in pixels.indices) {
+                if (pixels[i] == key) {
+                    pixels[i] = 0x00ffffff
+                    changed = true
+                }
+            }
+            if (changed) {
+                bitmap.setPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                bedrock[path] = encodePng(bitmap)
+                cleaned++
+            }
+            bitmap.recycle()
+        }
+        return cleaned
+    }
+
+    /** Extracts the 19 effect icons from the lower inventory-texture strip. */
+    private fun convertPotionEffectIcons(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val path = root + "assets/minecraft/textures/gui/container/inventory.png"
+        val bytes = files[path] ?: return 0
+        val sheet = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (sheet == null) {
+            warnings += "The Java inventory texture could not be decoded; potion-effect icons were skipped."
+            return 0
+        }
+        val cell = Math.round(sheet.height / 14.2222222222).toInt()
+        val startY = sheet.height - Math.round(sheet.height / 4.41379310345).toInt()
+        val names = listOf(
+            "speed_effect.png", "slowness_effect.png", "haste_effect.png",
+            "mining_fatigue_effect.png", "strength_effect.png", "weakness_effect.png",
+            "poison_effect.png", "regeneration_effect.png", "invisibility_effect.png",
+            "saturation_effect.png", "jump_boost_effect.png", "nausea_effect.png",
+            "night_vision_effect.png", "blindness_effect.png", "resistance_effect.png",
+            "fire_resistance_effect.png", "water_breathing_effect.png", "wither_effect.png",
+            "absorption_effect.png"
+        )
+        if (cell <= 0 || startY < 0 || startY + 3 * cell > sheet.height || 8 * cell > sheet.width) {
+            sheet.recycle()
+            warnings += "The Java inventory texture dimensions do not contain the expected potion-effect icon strip; extraction was skipped."
+            return 0
+        }
+        var copied = 0
+        for (i in names.indices) {
+            val x = (i % 8) * cell
+            val y = startY + (i / 8) * cell
+            val icon = Bitmap.createBitmap(sheet, x, y, cell, cell)
+            val target = "textures/ui/" + names[i]
+            if (bedrock.putIfAbsent(target, encodePng(icon)) == null) copied++
+            icon.recycle()
+        }
+        sheet.recycle()
+        return copied
+    }
+
+    /**
+     * Ports the Java XP bar and crosshair crops from textures/gui/icons.png.
+     * The source porter writes XP bars at 728x20 and registers nine-slice JSON.
+     */
+    private fun convertXpAndCrosshair(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val bytes = files[root + "assets/minecraft/textures/gui/icons.png"] ?: return 0
+        val icons = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (icons == null) {
+            warnings += "The Java icons.png texture could not be decoded; XP bar and crosshair extraction were skipped."
+            return 0
+        }
+        var written = 0
+        val crosshairSize = icons.width / 16
+        if (crosshairSize > 0 && icons.height >= crosshairSize) {
+            val crop = Bitmap.createBitmap(icons, 0, 0, crosshairSize, crosshairSize)
+            val output = Bitmap.createBitmap(crosshairSize, crosshairSize, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(output)
+            canvas.drawColor(android.graphics.Color.BLACK)
+            canvas.drawBitmap(crop, 0f, 0f, null)
+            if (bedrock.putIfAbsent("textures/ui/cross_hair.png", encodePng(output)) == null) written++
+            crop.recycle()
+            output.recycle()
+        } else {
+            warnings += "The Java icons.png dimensions are too small for crosshair extraction."
+        }
+
+        val barY = icons.height / 4
+        val extra = Math.round(icons.width / 3.45945945946).toInt()
+        val barLength = icons.width - extra
+        val barHeight = Math.round(5.0 * icons.width / 256.0).toInt()
+        if (barLength > 0 && barHeight > 0 && barY >= 0 && barY + 2 * barHeight <= icons.height) {
+            val emptyCrop = Bitmap.createBitmap(icons, 0, barY, barLength, barHeight)
+            val fullCrop = Bitmap.createBitmap(icons, 0, barY + barHeight, barLength, barHeight)
+            val emptyScaled = Bitmap.createScaledBitmap(emptyCrop, 728, 20, true)
+            val fullScaled = Bitmap.createScaledBitmap(fullCrop, 728, 20, true)
+            val emptyBytes = encodePng(emptyScaled)
+            val fullBytes = encodePng(fullScaled)
+            if (bedrock.putIfAbsent("textures/ui/experiencebarempty.png", emptyBytes) == null) written++
+            if (bedrock.putIfAbsent("textures/ui/experiencebarfull.png", fullBytes) == null) written++
+            if (bedrock.putIfAbsent("textures/gui/achievements/hotdogempty.png", emptyBytes) == null) written++
+            if (bedrock.putIfAbsent("textures/gui/achievements/hotdogfull.png", fullBytes) == null) written++
+
+            val emptyJson = JSONObject()
+                .put("nineslice_size", JSONArray(listOf(6, 1, 6, 1)))
+                .put("base_size", JSONArray(listOf(364, 10)))
+                .toString(2).toByteArray(Charsets.UTF_8)
+            val fullJson = JSONObject()
+                .put("nineslice_size", JSONArray(listOf(1, 0, 1, 0)))
+                .put("base_size", JSONArray(listOf(364, 10)))
+                .toString(2).toByteArray(Charsets.UTF_8)
+            if (bedrock.putIfAbsent("textures/ui/experiencebarempty.json", emptyJson) == null) written++
+            if (bedrock.putIfAbsent("textures/ui/experiencebarfull.json", fullJson) == null) written++
+
+            emptyCrop.recycle()
+            fullCrop.recycle()
+            if (emptyScaled !== emptyCrop) emptyScaled.recycle()
+            if (fullScaled !== fullCrop) fullScaled.recycle()
+        } else {
+            warnings += "The Java icons.png dimensions do not contain the expected XP bar rows; XP bar extraction was skipped."
+        }
+        icons.recycle()
+        return written
+    }
+
+    /**
+     * Generates the legacy Bedrock potion item textures by tinting the Java
+     * potion overlay and compositing it over the drinkable/splash bottle base.
+     * Existing pack-provided variants are preserved.
+     */
+    private fun generatePotionVariants(
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val overlay = bedrock["textures/items/potion_overlay.png"] ?: return 0
+        val variants = listOf(
+            "blindness" to intArrayOf(128, 128, 128),
+            "damageBoost" to intArrayOf(255, 0, 0),
+            "fireResistance" to intArrayOf(255, 200, 0),
+            "harm" to intArrayOf(255, 0, 0),
+            "heal" to intArrayOf(255, 0, 0),
+            "invisibility" to intArrayOf(128, 128, 128),
+            "jump" to intArrayOf(0, 255, 0),
+            "luck" to intArrayOf(0, 255, 0),
+            "moveSlowdown" to intArrayOf(0, 255, 255),
+            "moveSpeed" to intArrayOf(0, 255, 255),
+            "nightVision" to intArrayOf(0, 0, 255),
+            "poison" to intArrayOf(0, 255, 0),
+            "regeneration" to intArrayOf(255, 175, 175),
+            "slowFall" to intArrayOf(192, 192, 192),
+            "turtleMaster" to intArrayOf(192, 192, 192),
+            "waterBreathing" to intArrayOf(0, 0, 255),
+            "weakness" to intArrayOf(192, 192, 192),
+            "wither" to intArrayOf(0, 0, 0)
+        )
+        var generated = 0
+        val drinkBase = bedrock["textures/items/potion_bottle_drinkable.png"]
+        val splashBase = bedrock["textures/items/potion_bottle_splash.png"]
+        if (drinkBase != null) {
+            generated += generatePotionFamily(bedrock, drinkBase, overlay, "potion_bottle_", variants, warnings)
+        }
+        if (splashBase != null) {
+            generated += generatePotionFamily(bedrock, splashBase, overlay, "potion_bottle_splash_", variants, warnings)
+        }
+        if (drinkBase == null && splashBase == null) {
+            warnings += "Potion overlay was found but neither drinkable nor splash bottle base texture was available; potion variants were not generated."
+        }
+        return generated
+    }
+
+    private fun generatePotionFamily(
+        bedrock: MutableMap<String, ByteArray>,
+        baseBytes: ByteArray,
+        overlayBytes: ByteArray,
+        prefix: String,
+        variants: List<Pair<String, IntArray>>,
+        warnings: MutableSet<String>
+    ): Int {
+        val base = BitmapFactory.decodeByteArray(baseBytes, 0, baseBytes.size)
+        val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
+        if (base == null || overlay == null) {
+            base?.recycle()
+            overlay?.recycle()
+            warnings += "A potion bottle or overlay texture could not be decoded; that potion family was skipped."
+            return 0
+        }
+        val scaledOverlay = if (overlay.width != base.width || overlay.height != base.height) {
+            Bitmap.createScaledBitmap(overlay, base.width, base.height, true)
+        } else overlay
+        val overlayPixels = IntArray(base.width * base.height)
+        scaledOverlay.getPixels(overlayPixels, 0, base.width, 0, 0, base.width, base.height)
+        var generated = 0
+        for ((name, tint) in variants) {
+            val tintedPixels = IntArray(overlayPixels.size)
+            for (i in overlayPixels.indices) {
+                val pixel = overlayPixels[i]
+                val alpha = (pixel ushr 24) and 0xff
+                val red = (((pixel ushr 16) and 0xff) + tint[0]) / 2
+                val green = (((pixel ushr 8) and 0xff) + tint[1]) / 2
+                val blue = ((pixel and 0xff) + tint[2]) / 2
+                tintedPixels[i] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+            }
+            val tinted = Bitmap.createBitmap(tintedPixels, base.width, base.height, Bitmap.Config.ARGB_8888)
+            val output = base.copy(Bitmap.Config.ARGB_8888, true)
+            android.graphics.Canvas(output).drawBitmap(tinted, 0f, 0f, null)
+            val target = "textures/items/" + prefix + name + ".png"
+            if (bedrock.putIfAbsent(target, encodePng(output)) == null) generated++
+            output.recycle()
+            tinted.recycle()
+        }
+        if (scaledOverlay !== overlay) scaledOverlay.recycle()
+        base.recycle()
+        overlay.recycle()
+        return generated
+    }
+
     private fun convertFonts(
         files: Map<String, ByteArray>,
         root: String,
