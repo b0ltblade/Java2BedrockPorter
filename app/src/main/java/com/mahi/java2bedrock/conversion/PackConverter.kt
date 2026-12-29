@@ -766,7 +766,12 @@ object PackConverter {
             bitmap.recycle()
             count++
         }
+        extractExtraUiCrop("beacon.png", 0, 219, 22, 22, "beacon_button_default.png")
+        extractExtraUiCrop("beacon.png", 22, 219, 22, 22, "beacon_button_pressed.png")
         extractExtraUiCrop("beacon.png", 44, 219, 22, 22, "beacon_button_locked.png")
+        extractExtraUiCrop("beacon.png", 66, 219, 22, 22, "beacon_button_hover.png")
+        // arrow_active is the active furnace progress arrow in the Java furnace atlas.
+        extractExtraUiCrop("furnace.png", 176, 14, 16, 24, "arrow_active.png")
         extractExtraUiCrop("enchanting_table.png", 0, 185, 108, 19, "enchanting_dark_background.png")
         extractExtraUiCrop("enchanting_table.png", 0, 204, 108, 19, "enchanting_active_background_with_hover_text.png")
         extractExtraUiCrop("enchanting_table.png", 0, 166, 108, 19, "enchanting_active_background.png")
