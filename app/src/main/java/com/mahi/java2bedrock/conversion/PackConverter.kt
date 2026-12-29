@@ -1495,35 +1495,8 @@ object PackConverter {
                                 child.remove("$" + "checked_image")
                                 value.put(key, child)
                             } else if (key == "name_field@anvil.text_edit_control" && child is JSONObject) {
-                                // The Java anvil atlas already contains the complete name-field
-                                // artwork. Suppress Bedrock's inherited native edit-box chrome,
-                                // which otherwise draws a second inset rectangle over that art.
-                                child.remove("$" + "text_background_default")
-                                child.remove("$" + "text_background_hover")
-                                fun removeAnvilFieldChrome(node: Any?) {
-                                    when (node) {
-                                        is JSONObject -> {
-                                            val nestedKeys = mutableListOf<String>()
-                                            val nestedIterator = node.keys()
-                                            while (nestedIterator.hasNext()) nestedKeys += nestedIterator.next()
-                                            for (nestedKey in nestedKeys) {
-                                                val nested = node.opt(nestedKey)
-                                                if (nestedKey.startsWith("text_edit_box") && nested is JSONObject) {
-                                                    nested.put("visible", false)
-                                                } else if ((nestedKey.contains("text_background") ||
-                                                            nestedKey.contains("field_background")) && nested is JSONObject) {
-                                                    nested.put("visible", false)
-                                                } else {
-                                                    removeAnvilFieldChrome(nested)
-                                                }
-                                            }
-                                        }
-                                        is JSONArray -> for (index in 0 until node.length()) removeAnvilFieldChrome(node.opt(index))
-                                    }
-                                }
-                                removeAnvilFieldChrome(child)
-                                child.put("text_edit_box@common.text_edit_box", JSONObject().put("visible", false))
-                                // Keep the editable text viewport aligned with the Java field.
+                                // Match main: preserve the normal Bedrock text-edit control and
+                                // only adjust the text viewport to fit the extracted Java field.
                                 child.put("offset", JSONArray().put(62).put(22))
                                 child.put("size", JSONArray().put(103).put(12))
                             } else {
