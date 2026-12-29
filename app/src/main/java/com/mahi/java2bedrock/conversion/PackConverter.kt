@@ -714,6 +714,7 @@ object PackConverter {
         extractCrop("enchanting_table.png", 16, 239, 16, 16, "enchanting_level_2_off.png")
         extractCrop("enchanting_table.png", 32, 239, 16, 16, "enchanting_level_3_off.png")
 
+        // Keep these four descriptors byte-identical to the reference ports, including trailing LF.
         // Extra beacon/enchanting UI assets used by the reference Bedrock ports.
         // JSON descriptors are copied verbatim; PNG artwork is cropped from this
         // Java pack's own atlases and intentionally stays in textures/ui/.
