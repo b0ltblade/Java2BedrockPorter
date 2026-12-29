@@ -569,23 +569,6 @@ object PackConverter {
         // Leave these optional icons to the native UI controls rather than emitting incorrect crops.
 
 
-        // Search-field artwork is a separate 90x12 region in the Java item-search atlas.
-        val searchBytes = files[prefix + "creative_inventory/tab_item_search.png"]
-        if (searchBytes != null) {
-            val search = BitmapFactory.decodeByteArray(searchBytes, 0, searchBytes.size)
-            if (search != null) {
-                if (search.width >= 170 && search.height >= 16) {
-                    val field = Bitmap.createBitmap(search, 80, 4, 90, 12)
-                    if (hasVisiblePixel(field)) {
-                        bedrock["textures/gui/newgui/creative_search_field.png"] = encodePng(field)
-                        count++
-                    }
-                    field.recycle()
-                }
-                search.recycle()
-            }
-        }
-
         // Creative inventory pieces are separate regions in Java 1.8.9's GUI atlases.
         val tabsBytes = files[prefix + "creative_inventory/tabs.png"]
         if (tabsBytes != null) {
@@ -951,32 +934,27 @@ object PackConverter {
                     }
                 }
 
-                if (hasUiTexture("creative_search_field")) {
-                    definitions.optJSONObject("creative_search_field")?.put(
-                        "texture",
-                        "textures/gui/newgui/creative_search_field"
-                    )
-                    fun bindCreativeSearchBackgrounds(value: Any?) {
-                        when (value) {
-                            is JSONObject -> {
-                                val keys = mutableListOf<String>()
-                                val iterator = value.keys()
-                                while (iterator.hasNext()) keys += iterator.next()
-                                for (key in keys) {
-                                    if (key == "$" + "text_background_default" ||
-                                        key == "$" + "text_background_hover") {
-                                        value.put(key, "packs_java.creative_search_field")
-                                    } else bindCreativeSearchBackgrounds(value.opt(key))
-                                }
+                // Never use Java-extracted creative search artwork. Keep the native
+                // Bedrock search field and remove any stale custom definition/references.
+                definitions.remove("creative_search_field")
+                fun removeCreativeSearchReferences(value: Any?) {
+                    when (value) {
+                        is JSONObject -> {
+                            val keys = mutableListOf<String>()
+                            val iterator = value.keys()
+                            while (iterator.hasNext()) keys += iterator.next()
+                            for (key in keys) {
+                                if ((key == "$" + "text_background_default" ||
+                                     key == "$" + "text_background_hover") &&
+                                    value.optString(key) == "packs_java.creative_search_field") {
+                                    value.remove(key)
+                                } else removeCreativeSearchReferences(value.opt(key))
                             }
-                            is JSONArray -> for (i in 0 until value.length()) bindCreativeSearchBackgrounds(value.opt(i))
                         }
+                        is JSONArray -> for (i in 0 until value.length()) removeCreativeSearchReferences(value.opt(i))
                     }
-                    bindCreativeSearchBackgrounds(definitions)
-                } else {
-                    definitions.remove("creative_search_field")
-                    removeRecursively(definitions, setOf("$" + "text_background_default", "$" + "text_background_hover"))
                 }
+                removeCreativeSearchReferences(definitions)
                 if (!hasUiTexture("tint")) {
                     val tradeSlot = definitions.optJSONObject("trade_slot_bg")
                     tradeSlot?.remove("red_tint")
@@ -1178,24 +1156,6 @@ object PackConverter {
             if (!path.startsWith("ui/") || !path.endsWith(".json")) continue
             val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
             var uiChanged = rewriteLegacyUiPaths(json)
-            fun bindSearchField(value: Any?) {
-                when (value) {
-                    is JSONObject -> {
-                        val keys = mutableListOf<String>()
-                        val iterator = value.keys()
-                        while (iterator.hasNext()) keys += iterator.next()
-                        for (key in keys) {
-                            if (key == "$" + "text_background_default" ||
-                                key == "$" + "text_background_hover") {
-                                value.put(key, "packs_java.creative_search_field")
-                                uiChanged = true
-                            } else bindSearchField(value.opt(key))
-                        }
-                    }
-                    is JSONArray -> for (i in 0 until value.length()) bindSearchField(value.opt(i))
-                }
-            }
-            if (hasUiTexture("creative_search_field")) bindSearchField(json)
             if (uiChanged) {
                 bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
                 changedCount++
