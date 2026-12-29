@@ -724,28 +724,28 @@ object PackConverter {
     22,
     22
   ]
-}""",
+}""" + "\n",
             "enchanting_dark_background.json" to """{
   "nineslice_size": 1,
   "base_size": [
     108,
     19
   ]
-}""",
+}""" + "\n",
             "enchanting_active_background_with_hover_text.json" to """{
   "nineslice_size": 1,
   "base_size": [
     108,
     19
   ]
-}""",
+}""" + "\n",
             "enchanting_active_background.json" to """{
   "nineslice_size": 1,
   "base_size": [
     108,
     19
   ]
-}"""
+}""" + "\n"
         )
         for ((name, json) in extraUiDescriptors) {
             bedrock["textures/ui/$name"] = json.toByteArray(Charsets.UTF_8)
