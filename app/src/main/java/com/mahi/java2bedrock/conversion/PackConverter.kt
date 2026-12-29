@@ -706,7 +706,7 @@ object PackConverter {
         // This is the Java furnace output-slot crop; in four of the five
         // reference packs it is pixel-identical to the crafting-table crop.
         // Restore the Java furnace progress arrow in the newgui asset directory.
-        extractCrop("furnace.png", 176, 14, 16, 24, "furnace_arrow.png")
+        extractCrop("furnace.png", 176, 14, 24, 16, "furnace_arrow.png")
         extractCrop("furnace.png", 111, 30, 26, 26, "fallback_output_slot.png")
         extractCrop("furnace.png", 7, 83, 18, 18, "fallback_inventory_slot.png")
         extractCrop("enchanting_table.png", 0, 223, 16, 16, "enchanting_level_1.png")
