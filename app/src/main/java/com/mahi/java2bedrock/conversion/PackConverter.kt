@@ -713,20 +713,62 @@ object PackConverter {
         extractCrop("enchanting_table.png", 0, 239, 16, 16, "enchanting_level_1_off.png")
         extractCrop("enchanting_table.png", 16, 239, 16, 16, "enchanting_level_2_off.png")
         extractCrop("enchanting_table.png", 32, 239, 16, 16, "enchanting_level_3_off.png")
-        val creativeSlotBytes = bedrock["textures/gui/newgui/creative_slot.png"]
-        if (creativeSlotBytes != null) {
-            val creativeSlot = BitmapFactory.decodeByteArray(creativeSlotBytes, 0, creativeSlotBytes.size)
-            if (creativeSlot != null) {
-                if (creativeSlot.width >= 3 && creativeSlot.height >= 3) {
-                    val outline = Bitmap.createBitmap(creativeSlot, 0, 0, 3, 3)
-                    bedrock["textures/gui/newgui/creative_outline.png"] = encodePng(outline)
-                    outline.recycle()
-                    count++
-                }
-                creativeSlot.recycle()
-            }
-        }
 
+        // Extra beacon/enchanting UI assets used by the reference Bedrock ports.
+        // JSON descriptors are copied verbatim; PNG artwork is cropped from this
+        // Java pack's own atlases and intentionally stays in textures/ui/.
+        val extraUiDescriptors = linkedMapOf(
+            "beacon_button_locked.json" to """{
+  "nineslice_size": 1,
+  "base_size": [
+    22,
+    22
+  ]
+}""",
+            "enchanting_dark_background.json" to """{
+  "nineslice_size": 1,
+  "base_size": [
+    108,
+    19
+  ]
+}""",
+            "enchanting_active_background_with_hover_text.json" to """{
+  "nineslice_size": 1,
+  "base_size": [
+    108,
+    19
+  ]
+}""",
+            "enchanting_active_background.json" to """{
+  "nineslice_size": 1,
+  "base_size": [
+    108,
+    19
+  ]
+}"""
+        )
+        for ((name, json) in extraUiDescriptors) {
+            bedrock["textures/ui/$name"] = json.toByteArray(Charsets.UTF_8)
+            count++
+        }
+        fun extractExtraUiCrop(sourceName: String, x: Int, y: Int, width: Int, height: Int, targetName: String) {
+            val bytes = files[prefix + sourceName] ?: return
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return
+            if (bitmap.width < x + width || bitmap.height < y + height) {
+                warnings += "Could not extract textures/ui/$targetName from $sourceName: source atlas is too small."
+                bitmap.recycle()
+                return
+            }
+            val crop = Bitmap.createBitmap(bitmap, x, y, width, height)
+            bedrock["textures/ui/$targetName"] = encodePng(crop)
+            crop.recycle()
+            bitmap.recycle()
+            count++
+        }
+        extractExtraUiCrop("beacon.png", 44, 219, 22, 22, "beacon_button_locked.png")
+        extractExtraUiCrop("enchanting_table.png", 0, 185, 108, 19, "enchanting_dark_background.png")
+        extractExtraUiCrop("enchanting_table.png", 0, 204, 108, 19, "enchanting_active_background_with_hover_text.png")
+        extractExtraUiCrop("enchanting_table.png", 0, 166, 108, 19, "enchanting_active_background.png")
         return count
     }
 
