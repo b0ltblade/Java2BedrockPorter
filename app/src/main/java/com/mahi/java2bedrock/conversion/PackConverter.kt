@@ -86,6 +86,7 @@ object PackConverter {
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
         val flipbookAnimationCount = convertFlipbookAnimations(files, root, bedrock, warnings)
+        val flameAtlasCount = convertFlameAtlas(files, root, bedrock, warnings)
         val particleAtlasFixCount = convertParticleAtlas(files, root, bedrock, warnings)
         // These advanced item/UI conversions read source assets directly and do not alter container conversion.
         val itemBackgroundFixCount = removeItemCornerColor(bedrock)
@@ -146,6 +147,7 @@ object PackConverter {
             appendLine("Source pack format: $sourceVersion")
             appendLine("Converted PNG textures: $textureCount")
             appendLine("Converted Java block animations to Bedrock flipbooks: $flipbookAnimationCount")
+            appendLine("Generated third-person flame atlas: $flameAtlasCount")
             appendLine("Generated Bedrock bed color textures: $bedTextureCount")
             appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
             appendLine("Potion-effect icons extracted: $potionEffectIconCount")
@@ -440,6 +442,95 @@ object PackConverter {
         }
         if (skipped > 0) warnings += "$skipped Java texture animation(s) could not be represented safely in Bedrock flipbook metadata."
         return converted
+    }
+
+    /**
+     * Builds Bedrock's dedicated mob-burning flame atlas from Java's entity-fire
+     * layer. Bedrock's mobflame particle expects exactly 32 vertically stacked
+     * square frames, so Java's fire_layer_1 animation order is baked into the
+     * atlas instead of registering it as a terrain flipbook.
+     */
+    private fun convertFlameAtlas(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val candidates = listOf(
+            "${root}assets/minecraft/textures/blocks/fire_layer_1.png",
+            "${root}assets/minecraft/textures/block/fire_1.png"
+        )
+        val sourcePath = candidates.firstOrNull { files.containsKey(it) } ?: return 0
+        val bytes = files[sourcePath] ?: return 0
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inScaled = false
+        }
+        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (source == null) {
+            warnings += "Java entity-fire texture '$sourcePath' could not be decoded; flame_atlas.png was not generated."
+            return 0
+        }
+        try {
+            val metadataBytes = files["$sourcePath.mcmeta"]
+            val animation = metadataBytes?.let {
+                runCatching { JSONObject(it.toString(Charsets.UTF_8)).optJSONObject("animation") }.getOrNull()
+            }
+            val frameWidth = animation?.optInt("width", source.width)?.takeIf { it > 0 } ?: source.width
+            val frameHeight = animation?.optInt("height", frameWidth)?.takeIf { it > 0 } ?: frameWidth
+            if (frameWidth != frameHeight || source.width != frameWidth ||
+                source.height != frameHeight * 32) {
+                warnings += "Java entity-fire texture '$sourcePath' must contain exactly 32 vertically stacked square frames; flame_atlas.png was skipped."
+                return 0
+            }
+
+            val defaultDuration = animation?.optInt("frametime", 1)?.coerceAtLeast(1) ?: 1
+            val sourceFrames = animation?.optJSONArray("frames")
+            val sequence = mutableListOf<JavaAnimationFrame>()
+            if (sourceFrames == null) {
+                for (index in 0 until 32) sequence += JavaAnimationFrame(index, defaultDuration)
+            } else {
+                for (i in 0 until sourceFrames.length()) {
+                    when (val frame = sourceFrames.opt(i)) {
+                        is Number -> sequence += JavaAnimationFrame(frame.toInt(), defaultDuration)
+                        is JSONObject -> {
+                            val index = frame.optInt("index", -1)
+                            val duration = frame.optInt("time", defaultDuration).coerceAtLeast(1)
+                            if (index >= 0) sequence += JavaAnimationFrame(index, duration)
+                        }
+                    }
+                }
+            }
+            if (sequence.size != 32 || sequence.any { it.index !in 0 until 32 }) {
+                warnings += "Java entity-fire animation '$sourcePath' does not define exactly 32 valid frames; flame_atlas.png was skipped because Bedrock's mob-flame effect expects 32."
+                return 0
+            }
+
+            val atlas = Bitmap.createBitmap(frameWidth, frameHeight * 32, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(atlas)
+            val paint = android.graphics.Paint().apply {
+                isAntiAlias = false
+                isFilterBitmap = false
+                isDither = false
+            }
+            for ((position, frame) in sequence.withIndex()) {
+                val src = android.graphics.Rect(0, frame.index * frameHeight, frameWidth, (frame.index + 1) * frameHeight)
+                val dst = android.graphics.Rect(0, position * frameHeight, frameWidth, (position + 1) * frameHeight)
+                canvas.drawBitmap(source, src, dst, paint)
+            }
+            bedrock["textures/flame_atlas.png"] = encodePng(atlas)
+            atlas.recycle()
+
+            if (sequence.any { it.duration != 1 }) {
+                warnings += "The Java entity-fire frame order was preserved in flame_atlas.png, but its custom frame durations cannot be reproduced exactly by Bedrock's built-in mob-flame particle playback."
+            }
+            return 1
+        } catch (e: Exception) {
+            warnings += "Could not generate flame_atlas.png from '$sourcePath': ${e.message ?: "invalid animation metadata"}."
+            return 0
+        } finally {
+            source.recycle()
+        }
     }
 
     private fun greatestCommonDivisor(a: Int, b: Int): Int {
