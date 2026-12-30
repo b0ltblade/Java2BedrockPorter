@@ -1848,18 +1848,19 @@ object PackConverter {
             "textures/ui/packs_java/furnace_flame" to "textures/gui/newgui/furnace_flame",
             "textures/ui/packs_java/furnace_arrow" to "textures/gui/newgui/furnace_arrow",
             "textures/ui/packs_java/brewing_arrow" to "textures/gui/newgui/brewing_arrow",
-            "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles",
-
+            "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles"
         )
-        // Return: [changed, contains brewing-bubble image, offset already shifted].
-        // Apply the +1px correction at the nearest control object that owns an offset,
-        // rather than moving the extracted 12x29 PNG itself.
+
+        // A bubble's offset belongs to the exact image-control object containing its
+        // texture field. Do not let a match bubble up to a parent layout and move an
+        // unrelated container. Apply the requested total +2px correction to that control.
         fun remapProgressTextures(value: Any?): Triple<Boolean, Boolean, Boolean> {
             var changed = false
             var hasBubble = false
             var bubbleOffsetApplied = false
             when (value) {
                 is JSONObject -> {
+                    var ownsBubbleTexture = false
                     val keys = mutableListOf<String>()
                     val iterator = value.keys()
                     while (iterator.hasNext()) keys += iterator.next()
@@ -1871,6 +1872,7 @@ object PackConverter {
                                 value.put(key, replacement)
                                 changed = true
                                 if (child == "textures/ui/packs_java/brewing_bubbles") {
+                                    ownsBubbleTexture = true
                                     hasBubble = true
                                 }
                             }
@@ -1881,7 +1883,7 @@ object PackConverter {
                             bubbleOffsetApplied = bubbleOffsetApplied || nested.third
                         }
                     }
-                    if (hasBubble && !bubbleOffsetApplied) {
+                    if (ownsBubbleTexture) {
                         val offset = value.optJSONArray("offset")
                         if (offset != null && offset.length() >= 2 && offset.opt(0) is Number) {
                             offset.put(0, offset.optDouble(0) + 2.0)
@@ -1898,7 +1900,9 @@ object PackConverter {
                             if (replacement != null) {
                                 value.put(i, replacement)
                                 changed = true
-                                if (child == "textures/ui/packs_java/brewing_bubbles") hasBubble = true
+                                if (child == "textures/ui/packs_java/brewing_bubbles") {
+                                    hasBubble = true
+                                }
                             }
                         } else {
                             val nested = remapProgressTextures(child)
@@ -1919,7 +1923,7 @@ object PackConverter {
                 bedrock[uiPath] = uiJson.toString(2).toByteArray(Charsets.UTF_8)
             }
             if (progressResult.second && !progressResult.third) {
-                warnings += "Brewing-bubble texture reference was found in $uiPath, but no local offset array was available for the requested 1px rightward adjustment."
+                warnings += "Brewing-bubble texture reference was found in $uiPath, but its own image control has no usable offset array; no parent layout was shifted."
             }
         }
     }
