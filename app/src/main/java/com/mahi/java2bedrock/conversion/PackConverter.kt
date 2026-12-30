@@ -2576,17 +2576,64 @@ object PackConverter {
         return output
     }
 
-    private fun transformBedFace(source: Bitmap, rotation: Int, flipH: Boolean = false, flipV: Boolean = false): Bitmap {
-        val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-        val canvas = android.graphics.Canvas(output)
-        val paint = android.graphics.Paint().apply { isAntiAlias = false; isFilterBitmap = false; isDither = false }
-        canvas.translate(source.width / 2f, source.height / 2f)
-        // Swim rotates each face first and flips the already-rotated result.
-        // Apply the flip before the rotation in Canvas call order so the resulting
-        // pixel transform matches that sequence (important for the left bed faces).
-        canvas.scale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
-        if (rotation != 0) canvas.rotate(rotation.toFloat())
-        canvas.drawBitmap(source, -source.width / 2f, -source.height / 2f, paint)
+    /**
+     * Pixel-exact port of Swim Porter's transform sequence.
+     *
+     * Swim uses imaging.Rotate90/180/270 (counter-clockwise), then applies
+     * FlipH/FlipV to the rotated result. Android Canvas positive rotations
+     * use a different coordinate convention, so doing this with a Canvas
+     * matrix was easy to get subtly backwards. Explicit source-coordinate
+     * mapping keeps the order and direction identical to Swim.
+     */
+    private fun transformBedFace(
+        source: Bitmap,
+        rotation: Int,
+        flipH: Boolean = false,
+        flipV: Boolean = false
+    ): Bitmap {
+        val normalizedRotation = ((rotation % 360) + 360) % 360
+        require(normalizedRotation == 0 || normalizedRotation == 90 ||
+            normalizedRotation == 180 || normalizedRotation == 270) {
+            "Unsupported bed-face rotation: $rotation"
+        }
+
+        // The bed face crops are square in Java 1.8.9, but support rectangular
+        // inputs too so this helper follows imaging's swapped bounds at 90/270.
+        val rotatedWidth = if (normalizedRotation == 90 || normalizedRotation == 270) source.height else source.width
+        val rotatedHeight = if (normalizedRotation == 90 || normalizedRotation == 270) source.width else source.height
+        val output = Bitmap.createBitmap(rotatedWidth, rotatedHeight, Bitmap.Config.ARGB_8888)
+
+        for (y in 0 until rotatedHeight) {
+            for (x in 0 until rotatedWidth) {
+                // Swim's FlipH/FlipV are applied AFTER the rotation.
+                val rotatedX = if (flipH) rotatedWidth - 1 - x else x
+                val rotatedY = if (flipV) rotatedHeight - 1 - y else y
+
+                val sourceX: Int
+                val sourceY: Int
+                when (normalizedRotation) {
+                    0 -> {
+                        sourceX = rotatedX
+                        sourceY = rotatedY
+                    }
+                    90 -> {
+                        // imaging.Rotate90: counter-clockwise.
+                        sourceX = source.width - 1 - rotatedY
+                        sourceY = rotatedX
+                    }
+                    180 -> {
+                        sourceX = source.width - 1 - rotatedX
+                        sourceY = source.height - 1 - rotatedY
+                    }
+                    else -> {
+                        // imaging.Rotate270: 270 degrees counter-clockwise.
+                        sourceX = rotatedY
+                        sourceY = source.height - 1 - rotatedX
+                    }
+                }
+                output.setPixel(x, y, source.getPixel(sourceX, sourceY))
+            }
+        }
         return output
     }
 
