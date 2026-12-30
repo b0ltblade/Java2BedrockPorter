@@ -86,6 +86,7 @@ object PackConverter {
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
         val flipbookAnimationCount = convertFlipbookAnimations(files, root, bedrock, warnings)
+        val flameAtlasCount = createFlameAtlasFlipbook(bedrock, warnings)
         val particleAtlasFixCount = convertParticleAtlas(files, root, bedrock, warnings)
         // These advanced item/UI conversions read source assets directly and do not alter container conversion.
         val itemBackgroundFixCount = removeItemCornerColor(bedrock)
@@ -146,6 +147,7 @@ object PackConverter {
             appendLine("Source pack format: $sourceVersion")
             appendLine("Converted PNG textures: $textureCount")
             appendLine("Converted Java block animations to Bedrock flipbooks: $flipbookAnimationCount")
+            appendLine("Generated flame atlas from fire_1: $flameAtlasCount")
             appendLine("Generated Bedrock bed color textures: $bedTextureCount")
             appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
             appendLine("Potion-effect icons extracted: $potionEffectIconCount")
@@ -440,6 +442,66 @@ object PackConverter {
         }
         if (skipped > 0) warnings += "$skipped Java texture animation(s) could not be represented safely in Bedrock flipbook metadata."
         return converted
+    }
+
+    /**
+     * Makes a dedicated copy of the converted Java inner-fire layer for Bedrock's
+     * flame atlas and mirrors its terrain flipbook timing/frame order in the
+     * flipbook registry as requested by the target pack format.
+     */
+    private fun createFlameAtlasFlipbook(
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val fireBytes = bedrock["textures/blocks/fire_1.png"] ?: return 0
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inScaled = false
+        }
+        val bitmap = BitmapFactory.decodeByteArray(fireBytes, 0, fireBytes.size, options)
+        if (bitmap == null) {
+            warnings += "Converted fire_1 texture could not be decoded; flame_atlas.png was not generated."
+            return 0
+        }
+        try {
+            if (bitmap.height != bitmap.width * 32) {
+                warnings += "Converted fire_1 texture is not a 32-frame vertical strip; flame_atlas.png was not generated."
+                return 0
+            }
+            bedrock["textures/flame_atlas.png"] = fireBytes.copyOf()
+            val registryBytes = bedrock["textures/flipbook_textures.json"]
+            val registry = if (registryBytes != null) {
+                runCatching { JSONArray(registryBytes.toString(Charsets.UTF_8)) }.getOrNull()
+            } else null
+            val entries = registry ?: JSONArray()
+            val existing = (0 until entries.length())
+                .mapNotNull { entries.optJSONObject(it) }
+                .firstOrNull {
+                    it.optString("atlas_tile") == "fire_1" ||
+                        it.optString("flipbook_texture") == "textures/blocks/fire_1"
+                }
+            val flameEntry = if (existing != null) {
+                JSONObject(existing.toString())
+                    .put("flipbook_texture", "textures/flame_atlas")
+                    .put("atlas_tile", "flame_atlas")
+            } else {
+                JSONObject()
+                    .put("flipbook_texture", "textures/flame_atlas")
+                    .put("atlas_tile", "flame_atlas")
+                    .put("ticks_per_frame", 1)
+                    .put("frames", JSONArray().also { frames ->
+                        for (index in 0 until 32) frames.put(index)
+                    })
+            }
+            val alreadyRegistered = (0 until entries.length()).any {
+                entries.optJSONObject(it)?.optString("atlas_tile") == "flame_atlas"
+            }
+            if (!alreadyRegistered) entries.put(flameEntry)
+            bedrock["textures/flipbook_textures.json"] = entries.toString(2).toByteArray(Charsets.UTF_8)
+            return 1
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun greatestCommonDivisor(a: Int, b: Int): Int {
@@ -1838,13 +1900,19 @@ object PackConverter {
             "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles",
 
         )
-        fun remapProgressTextures(value: Any?): Boolean {
+        // Return: [changed, contains brewing-bubble image, offset already shifted].
+        // Apply the +2px correction at the nearest control object that owns an offset,
+        // rather than moving the extracted 12x29 PNG itself.
+        fun remapProgressTextures(value: Any?): Triple<Boolean, Boolean, Boolean> {
             var changed = false
+            var hasBubble = false
+            var bubbleOffsetApplied = false
             when (value) {
                 is JSONObject -> {
                     val keys = mutableListOf<String>()
                     val iterator = value.keys()
                     while (iterator.hasNext()) keys += iterator.next()
+                    var directBubbleReference = false
                     for (key in keys) {
                         val child = value.opt(key)
                         if (child is String) {
@@ -1852,9 +1920,24 @@ object PackConverter {
                             if (replacement != null) {
                                 value.put(key, replacement)
                                 changed = true
+                                if (child == "textures/ui/packs_java/brewing_bubbles") {
+                                    directBubbleReference = true
+                                    hasBubble = true
+                                }
                             }
-                        } else if (remapProgressTextures(child)) {
+                        } else {
+                            val nested = remapProgressTextures(child)
+                            changed = changed || nested.first
+                            hasBubble = hasBubble || nested.second
+                            bubbleOffsetApplied = bubbleOffsetApplied || nested.third
+                        }
+                    }
+                    if (hasBubble && !bubbleOffsetApplied) {
+                        val offset = value.optJSONArray("offset")
+                        if (offset != null && offset.length() >= 2 && offset.opt(0) is Number) {
+                            offset.put(0, offset.optDouble(0) + 2.0)
                             changed = true
+                            bubbleOffsetApplied = true
                         }
                     }
                 }
@@ -1866,20 +1949,28 @@ object PackConverter {
                             if (replacement != null) {
                                 value.put(i, replacement)
                                 changed = true
+                                if (child == "textures/ui/packs_java/brewing_bubbles") hasBubble = true
                             }
-                        } else if (remapProgressTextures(child)) {
-                            changed = true
+                        } else {
+                            val nested = remapProgressTextures(child)
+                            changed = changed || nested.first
+                            hasBubble = hasBubble || nested.second
+                            bubbleOffsetApplied = bubbleOffsetApplied || nested.third
                         }
                     }
                 }
             }
-            return changed
+            return Triple(changed, hasBubble, bubbleOffsetApplied)
         }
         for ((uiPath, uiBytes) in bedrock.toMap()) {
             if (!uiPath.startsWith("ui/") || !uiPath.endsWith(".json")) continue
             val uiJson = runCatching { JSONObject(uiBytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
-            if (remapProgressTextures(uiJson)) {
+            val progressResult = remapProgressTextures(uiJson)
+            if (progressResult.first) {
                 bedrock[uiPath] = uiJson.toString(2).toByteArray(Charsets.UTF_8)
+            }
+            if (progressResult.second && !progressResult.third) {
+                warnings += "Brewing-bubble texture reference was found in $uiPath, but no local offset array was available for the requested 2px rightward adjustment."
             }
         }
     }
