@@ -89,6 +89,7 @@ object PackConverter {
         val itemBackgroundFixCount = removeItemCornerColor(bedrock)
         val potionEffectIconCount = convertPotionEffectIcons(files, root, bedrock, warnings)
         val advancedIconCount = convertXpAndCrosshair(files, root, bedrock, warnings)
+        val experienceAssetCount = convertExperienceBarAssets(files, root, bedrock, warnings)
         val potionTextureCount = generatePotionVariants(bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
@@ -142,7 +143,8 @@ object PackConverter {
             appendLine("Converted PNG textures: $textureCount")
             appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
             appendLine("Potion-effect icons extracted: $potionEffectIconCount")
-            appendLine("XP/crosshair UI assets generated: $advancedIconCount")
+            appendLine("Crosshair UI assets generated: $advancedIconCount")
+            appendLine("Experience-bar UI assets generated: $experienceAssetCount")
             appendLine("Potion texture variants generated: $potionTextureCount")
             appendLine("Converted OGG sound files: ${soundResult.first}")
             appendLine("Converted language files: $languageCount")
@@ -642,24 +644,19 @@ object PackConverter {
             }
         }
 
-        // Build the generic fallback from the reconstructed small-chest canvas,
-        // not the raw three-row generic_54 atlas. This aligns its corner samples
-        // with the compact chest artwork reused by shulker container UI.
-        val smallChestBytes = bedrock["textures/gui/newgui/small_chest.png"]
-        if (smallChestBytes != null) {
-            val smallChest = BitmapFactory.decodeByteArray(smallChestBytes, 0, smallChestBytes.size)
-            if (smallChest != null) {
-                val panel = createFallbackPanel(smallChest, 176, 167)
+        // Build the generic fallback panel from the Java anvil container artwork.
+        val fallbackAnvilBytes = files[prefix + "anvil.png"]
+        if (fallbackAnvilBytes != null) {
+            val fallbackAnvil = BitmapFactory.decodeByteArray(fallbackAnvilBytes, 0, fallbackAnvilBytes.size)
+            if (fallbackAnvil != null) {
+                val panel = createFallbackPanel(fallbackAnvil, 176, 166)
                 if (panel != null) {
                     bedrock["textures/gui/newgui/fallback_panel.png"] = encodePng(panel)
-                    panel.recycle()
-                    count++
-                } else {
-                    warnings += "Could not assemble fallback_panel.png from the reconstructed small_chest.png."
-                }
-                smallChest.recycle()
+                    panel.recycle(); count++
+                } else warnings += "Could not assemble fallback_panel.png from the Java anvil.png."
+                fallbackAnvil.recycle()
             }
-        }
+        } else warnings += "This Java pack has no anvil.png; fallback_panel.png was not generated."
 
         val creativeItemsBytes = files[prefix + "creative_inventory/tab_items.png"]
         if (creativeItemsBytes != null) {
@@ -1753,19 +1750,12 @@ object PackConverter {
                 paint
             )
         }
-        val centerX = regionWidth / 2 - 1
-        draw(0, 0, left, top, 0, 0)
-        draw(regionWidth - right, 0, right, top, left + 1, 0)
-        draw(centerX, 0, 1, top, left, 0)
+        // Extend both upper corner samples down one extra source pixel to form
+        // the seam row from the left and right edges, without sampling centerX.
+        draw(0, 0, left, top + 1, 0, 0)
+        draw(regionWidth - right, 0, right, top + 1, left + 1, 0)
         draw(0, regionHeight - bottom, left, bottom, 0, top + 1)
         draw(regionWidth - right, regionHeight - bottom, right, bottom, left + 1, top + 1)
-        draw(centerX, regionHeight - bottom, 1, bottom, left, top + 1)
-        // Fill the one-pixel middle row across both side borders. Without these
-        // pixels the expanded fallback panel leaves a visible gap at container edges.
-        val middleY = regionHeight / 2
-        draw(0, middleY, left, 1, 0, top)
-        draw(regionWidth - right, middleY, right, 1, left + 1, top)
-        draw(centerX, middleY, 1, 1, left, top)
         return output
     }
 
@@ -2067,93 +2057,74 @@ object PackConverter {
      * Ports the Java XP bar and crosshair crops from textures/gui/icons.png.
      * The source porter writes XP bars at 728x20 and registers nine-slice JSON.
      */
-    private fun convertXpAndCrosshair(
-        files: Map<String, ByteArray>,
-        root: String,
-        bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>
-    ): Int {
+    /** Extract the Java crosshair independently from the XP HUD assets. */
+    private fun convertXpAndCrosshair(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         val bytes = files[root + "assets/minecraft/textures/gui/icons.png"] ?: return 0
         val icons = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        if (icons == null) {
-            warnings += "The Java icons.png texture could not be decoded; XP bar and crosshair extraction were skipped."
-            return 0
-        }
-        var written = 0
+        if (icons == null) { warnings += "The Java icons.png texture could not be decoded; crosshair extraction was skipped."; return 0 }
         val crosshairSize = icons.width / 16
+        var written = 0
         if (crosshairSize > 0 && icons.height >= crosshairSize) {
             val crop = Bitmap.createBitmap(icons, 0, 0, crosshairSize, crosshairSize)
             val output = Bitmap.createBitmap(crosshairSize, crosshairSize, Bitmap.Config.ARGB_8888)
             val canvas = android.graphics.Canvas(output)
             canvas.drawColor(android.graphics.Color.BLACK)
             canvas.drawBitmap(crop, 0f, 0f, null)
-            if (bedrock.putIfAbsent("textures/ui/cross_hair.png", encodePng(output)) == null) written++
-            crop.recycle()
-            output.recycle()
-        } else {
-            warnings += "The Java icons.png dimensions are too small for crosshair extraction."
-        }
-
-        // Keep the Java atlas crop at its native pixel dimensions. Bedrock's
-        // official XP bar sidecars use a logical 13x5 base size and stretch the
-        // texture through nine-slicing; scaling this crop to 728x20 changes that
-        // logical geometry and makes it blend incorrectly with the HUD's nub.
-        val barY = icons.height / 4
-        val extra = Math.round(icons.width / 3.45945945946).toInt()
-        val barLength = icons.width - extra
-        val barHeight = Math.round(5.0 * icons.width / 256.0).toInt()
-        if (barLength > 0 && barHeight > 0 && barY >= 0 && barY + 2 * barHeight <= icons.height) {
-            val emptyCrop = Bitmap.createBitmap(icons, 0, barY, barLength, barHeight)
-            val fullCrop = Bitmap.createBitmap(icons, 0, barY + barHeight, barLength, barHeight)
-            val emptyBytes = encodePng(emptyCrop)
-            val fullBytes = encodePng(fullCrop)
-            if (bedrock.putIfAbsent("textures/ui/experiencebarempty.png", emptyBytes) == null) written++
-            if (bedrock.putIfAbsent("textures/ui/experiencebarfull.png", fullBytes) == null) written++
-            if (bedrock.putIfAbsent("textures/gui/achievements/hotdogempty.png", emptyBytes) == null) written++
-            if (bedrock.putIfAbsent("textures/gui/achievements/hotdogfull.png", fullBytes) == null) written++
-
-            val emptyJson = JSONObject()
-                .put("nineslice_size", JSONArray(listOf(6, 1, 6, 1)))
-                .put("base_size", JSONArray(listOf(13, 5)))
-                .toString(2).toByteArray(Charsets.UTF_8)
-            val fullJson = JSONObject()
-                .put("nineslice_size", JSONArray(listOf(1, 0, 1, 0)))
-                .put("base_size", JSONArray(listOf(13, 5)))
-                .toString(2).toByteArray(Charsets.UTF_8)
-            if (bedrock.putIfAbsent("textures/ui/experiencebarempty.json", emptyJson) == null) written++
-            if (bedrock.putIfAbsent("textures/ui/experiencebarfull.json", fullJson) == null) written++
-
-            // The HUD tiles experiencenub horizontally above the bar. A fully
-            // transparent 11x5 override prevents the vanilla nub from showing
-            // through a Java-derived bar. Swim's legacy achievement placeholders
-            // are also transparent: nub.png is 1x1 and notnub.png is 11x5.
-            fun transparentPng(width: Int, height: Int): ByteArray {
-                val transparent = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                val result = encodePng(transparent)
-                transparent.recycle()
-                return result
-            }
-            val transparentNub = transparentPng(11, 5)
-            val transparentAchievementNub = transparentPng(1, 1)
-            val transparentAchievementNotNub = transparentPng(11, 5)
-            if (bedrock.putIfAbsent("textures/ui/experiencenub.png", transparentNub) == null) written++
-            if (bedrock.putIfAbsent("textures/gui/achievements/nub.png", transparentAchievementNub) == null) written++
-            if (bedrock.putIfAbsent("textures/gui/achievements/notnub.png", transparentAchievementNotNub) == null) written++
-
-            emptyCrop.recycle()
-            fullCrop.recycle()
-        } else {
-            warnings += "The Java icons.png dimensions do not contain the expected XP bar rows; XP bar extraction was skipped."
-        }
+            bedrock["textures/ui/cross_hair.png"] = encodePng(output)
+            crop.recycle(); output.recycle(); written++
+        } else warnings += "The Java icons.png dimensions are too small for crosshair extraction."
         icons.recycle()
         return written
     }
 
-    /**
-     * Generates the legacy Bedrock potion item textures by tinting the Java
-     * potion overlay and compositing it over the drinkable/splash bottle base.
-     * Existing pack-provided variants are preserved.
-     */
+    /** Emit the XP/progress textures and the exact fixed JSON sidecars supplied for UI and achievements. */
+    private fun convertExperienceBarAssets(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        val bytes = files[root + "assets/minecraft/textures/gui/icons.png"]
+        if (bytes == null) { warnings += "The Java icons.png texture was not found; XP assets were not generated."; return 0 }
+        val icons = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        if (icons == null) { warnings += "The Java icons.png texture could not be decoded; XP assets were not generated."; return 0 }
+        val barY = icons.height / 4
+        val barWidth = icons.width - Math.round(icons.width / 3.45945945946).toInt()
+        val barHeight = Math.round(5.0 * icons.width / 256.0).toInt()
+        if (barWidth <= 0 || barHeight <= 0 || barY < 0 || barY + barHeight * 2 > icons.height) {
+            icons.recycle(); warnings += "The Java icons.png dimensions do not contain the expected XP bar rows; XP assets were skipped."; return 0
+        }
+        val emptyCrop = Bitmap.createBitmap(icons, 0, barY, barWidth, barHeight)
+        val fullCrop = Bitmap.createBitmap(icons, 0, barY + barHeight, barWidth, barHeight)
+        icons.recycle()
+        val emptyPng = encodePng(emptyCrop); val fullPng = encodePng(fullCrop)
+        emptyCrop.recycle(); fullCrop.recycle()
+        val sidecar = """{
+  "base_size": [
+    182,
+    5
+  ],
+  "nineslice_size": [
+    1,
+    0,
+    1,
+    0
+  ]
+}""".toByteArray(Charsets.UTF_8)
+        val emptyNames = listOf("empty_progress_bar", "experience_bar_empty_blue", "experiencebarempty")
+        val fullNames = listOf("experience_bar_full_blue", "experiencebarfull", "filled_progress_bar")
+        var written = 0
+        for (name in emptyNames) { bedrock["textures/ui/$name.png"] = emptyPng; bedrock["textures/ui/$name.json"] = sidecar; written += 2 }
+        for (name in fullNames) { bedrock["textures/ui/$name.png"] = fullPng; bedrock["textures/ui/$name.json"] = sidecar; written += 2 }
+        bedrock["textures/gui/achievements/hotdogempty.png"] = emptyPng
+        bedrock["textures/gui/achievements/hotdogempty.json"] = sidecar
+        bedrock["textures/gui/achievements/hotdogfull.png"] = fullPng
+        bedrock["textures/gui/achievements/hotdogfull.json"] = sidecar
+        // Exact transparent 1x5 nub.png from the supplied achievements archive.
+        bedrock["textures/gui/achievements/nub.png"] = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAAFCAYAAACEhIafAAAAJklEQVR4nAAZAOb/AgAAAAACAAAAAAIAAAAAAgAAAAACAAAAAAMAAK8ACyCpIcMAAAAASUVORK5CYII=")
+        written += 5
+        // The gameplay HUD tiles this separate 11x5 texture over the XP bar.
+        val nub = Bitmap.createBitmap(11, 5, Bitmap.Config.ARGB_8888)
+        bedrock["textures/ui/experiencenub.png"] = encodePng(nub); nub.recycle(); written++
+        if (barWidth != 182 || barHeight != 5) warnings += "The extracted Java XP bar is ${barWidth}x${barHeight}; the supplied JSON descriptors expect 182x5."
+        return written
+    }
+
     private fun generatePotionVariants(
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
