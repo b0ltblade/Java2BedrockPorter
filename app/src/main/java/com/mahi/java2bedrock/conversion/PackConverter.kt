@@ -2212,11 +2212,16 @@ object PackConverter {
         return written
     }
 
+    /**
+     * Builds Bedrock's pre-tinted drinkable, splash and lingering potion textures.
+     * The base bottle texture is also filled with the vanilla no-effect potion
+     * colour so water/mundane/thick/awkward bottles are not rendered empty.
+     */
     private fun generatePotionVariants(
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
     ): Int {
-        val overlay = bedrock["textures/items/potion_overlay.png"] ?: return 0
+        val overlay = bedrock["textures/items/potion_overlay.png"]
         val variants = listOf(
             "blindness" to intArrayOf(128, 128, 128),
             "damageBoost" to intArrayOf(255, 0, 0),
@@ -2235,21 +2240,102 @@ object PackConverter {
             "turtleMaster" to intArrayOf(192, 192, 192),
             "waterBreathing" to intArrayOf(0, 0, 255),
             "weakness" to intArrayOf(192, 192, 192),
-            "wither" to intArrayOf(0, 0, 0)
+            "wither" to intArrayOf(0, 0, 0),
+            // Additional Bedrock potion effect texture identifiers.
+            "digSpeed" to intArrayOf(217, 192, 67),
+            "digSlowdown" to intArrayOf(74, 66, 23),
+            "confusion" to intArrayOf(85, 29, 74),
+            "resistance" to intArrayOf(153, 69, 58),
+            "hunger" to intArrayOf(88, 118, 83),
+            "healthBoost" to intArrayOf(248, 125, 35),
+            "absorption" to intArrayOf(37, 82, 165),
+            "saturation" to intArrayOf(248, 36, 35),
+            "levitation" to intArrayOf(206, 255, 255),
+            "windCharged" to intArrayOf(184, 217, 231),
+            "weaving" to intArrayOf(217, 217, 217),
+            "oozing" to intArrayOf(132, 184, 40),
+            "infested" to intArrayOf(126, 155, 104),
+            "freezing" to intArrayOf(127, 203, 255)
         )
+
+        val families = listOf(
+            "textures/items/potion_bottle_drinkable.png" to "potion_bottle_",
+            "textures/items/potion_bottle_splash.png" to "potion_bottle_splash_",
+            "textures/items/potion_bottle_lingering.png" to "potion_bottle_lingering_"
+        )
+        val available = families.filter { bedrock.containsKey(it.first) }
+        if (available.isEmpty()) {
+            if (overlay != null || bedrock.keys.any { it.contains("potion_bottle_") }) {
+                warnings += "Potion textures were found without a supported drinkable, splash or lingering base bottle; potion variants were skipped."
+            }
+            return 0
+        }
+        if (overlay == null) {
+            warnings += "Potion bottle bases were found, but textures/items/potion_overlay.png is missing; liquid fills and potion variants were skipped."
+            return 0
+        }
+
         var generated = 0
-        val drinkBase = bedrock["textures/items/potion_bottle_drinkable.png"]
-        val splashBase = bedrock["textures/items/potion_bottle_splash.png"]
-        if (drinkBase != null) {
-            generated += generatePotionFamily(bedrock, drinkBase, overlay, "potion_bottle_", variants, warnings)
-        }
-        if (splashBase != null) {
-            generated += generatePotionFamily(bedrock, splashBase, overlay, "potion_bottle_splash_", variants, warnings)
-        }
-        if (drinkBase == null && splashBase == null) {
-            warnings += "Potion overlay was found but neither drinkable nor splash bottle base texture was available; potion variants were not generated."
+        val noEffectWaterColor = intArrayOf(56, 93, 198) // Vanilla no-effect potion colour (#385DC6).
+        for ((basePath, prefix) in available) {
+            val originalBase = bedrock[basePath] ?: continue
+            val waterFilled = createPotionWaterBase(originalBase, overlay, noEffectWaterColor, warnings)
+            if (waterFilled != null) {
+                bedrock[basePath] = waterFilled
+                generated++
+            }
+            // Effect bottles are composited from the original empty glass base,
+            // not the blue no-effect base, so the water tint cannot leak into them.
+            generated += generatePotionFamily(
+                bedrock, originalBase, overlay, prefix, variants, warnings
+            )
         }
         return generated
+    }
+
+    /**
+     * Applies the vanilla no-effect blue liquid to a bottle base while preserving
+     * the source glass, highlights and alpha. Used for water, mundane, thick and
+     * awkward potion appearances, which intentionally share one texture.
+     */
+    private fun createPotionWaterBase(
+        baseBytes: ByteArray,
+        overlayBytes: ByteArray,
+        tint: IntArray,
+        warnings: MutableSet<String>
+    ): ByteArray? {
+        val base = BitmapFactory.decodeByteArray(baseBytes, 0, baseBytes.size)
+        val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
+        if (base == null || overlay == null) {
+            base?.recycle()
+            overlay?.recycle()
+            warnings += "A potion bottle or overlay texture could not be decoded; its no-effect liquid fill was skipped."
+            return null
+        }
+        val scaled = if (overlay.width != base.width || overlay.height != base.height) {
+            Bitmap.createScaledBitmap(overlay, base.width, base.height, false)
+        } else overlay
+        val pixels = IntArray(base.width * base.height)
+        scaled.getPixels(pixels, 0, base.width, 0, 0, base.width, base.height)
+        for (i in pixels.indices) {
+            val pixel = pixels[i]
+            val alpha = (pixel ushr 24) and 0xff
+            if (alpha == 0) continue
+            val red = (((pixel ushr 16) and 0xff) * tint[0] / 255)
+            val green = (((pixel ushr 8) and 0xff) * tint[1] / 255)
+            val blue = ((pixel and 0xff) * tint[2] / 255)
+            pixels[i] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+        }
+        val liquid = Bitmap.createBitmap(pixels, base.width, base.height, Bitmap.Config.ARGB_8888)
+        val output = base.copy(Bitmap.Config.ARGB_8888, true)
+        android.graphics.Canvas(output).drawBitmap(liquid, 0f, 0f, null)
+        val result = encodePng(output)
+        output.recycle()
+        liquid.recycle()
+        if (scaled !== overlay) scaled.recycle()
+        base.recycle()
+        overlay.recycle()
+        return result
     }
 
     private fun generatePotionFamily(
