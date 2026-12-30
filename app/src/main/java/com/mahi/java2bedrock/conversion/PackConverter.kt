@@ -717,7 +717,8 @@ object PackConverter {
         // Restore the Java furnace progress arrow in the newgui asset directory.
         extractCrop("furnace.png", 176, 14, 24, 16, "furnace_arrow.png")
         extractCrop("furnace.png", 111, 30, 26, 26, "fallback_output_slot.png")
-        extractCrop("furnace.png", 7, 83, 18, 18, "fallback_inventory_slot.png")
+        // 11th 18x18 slot in the 9-column grid: row 2, column 2 (zero-based x=25, y=101).
+        extractCrop("furnace.png", 25, 101, 18, 18, "fallback_inventory_slot.png")
         extractCrop("enchanting_table.png", 0, 223, 16, 16, "enchanting_level_1.png")
         extractCrop("enchanting_table.png", 16, 223, 16, 16, "enchanting_level_2.png")
         extractCrop("enchanting_table.png", 32, 223, 16, 16, "enchanting_level_3.png")
@@ -2093,6 +2094,10 @@ object PackConverter {
             warnings += "The Java icons.png dimensions are too small for crosshair extraction."
         }
 
+        // Keep the Java atlas crop at its native pixel dimensions. Bedrock's
+        // official XP bar sidecars use a logical 13x5 base size and stretch the
+        // texture through nine-slicing; scaling this crop to 728x20 changes that
+        // logical geometry and makes it blend incorrectly with the HUD's nub.
         val barY = icons.height / 4
         val extra = Math.round(icons.width / 3.45945945946).toInt()
         val barLength = icons.width - extra
@@ -2100,10 +2105,8 @@ object PackConverter {
         if (barLength > 0 && barHeight > 0 && barY >= 0 && barY + 2 * barHeight <= icons.height) {
             val emptyCrop = Bitmap.createBitmap(icons, 0, barY, barLength, barHeight)
             val fullCrop = Bitmap.createBitmap(icons, 0, barY + barHeight, barLength, barHeight)
-            val emptyScaled = Bitmap.createScaledBitmap(emptyCrop, 728, 20, true)
-            val fullScaled = Bitmap.createScaledBitmap(fullCrop, 728, 20, true)
-            val emptyBytes = encodePng(emptyScaled)
-            val fullBytes = encodePng(fullScaled)
+            val emptyBytes = encodePng(emptyCrop)
+            val fullBytes = encodePng(fullCrop)
             if (bedrock.putIfAbsent("textures/ui/experiencebarempty.png", emptyBytes) == null) written++
             if (bedrock.putIfAbsent("textures/ui/experiencebarfull.png", fullBytes) == null) written++
             if (bedrock.putIfAbsent("textures/gui/achievements/hotdogempty.png", emptyBytes) == null) written++
@@ -2111,19 +2114,34 @@ object PackConverter {
 
             val emptyJson = JSONObject()
                 .put("nineslice_size", JSONArray(listOf(6, 1, 6, 1)))
-                .put("base_size", JSONArray(listOf(364, 10)))
+                .put("base_size", JSONArray(listOf(13, 5)))
                 .toString(2).toByteArray(Charsets.UTF_8)
             val fullJson = JSONObject()
                 .put("nineslice_size", JSONArray(listOf(1, 0, 1, 0)))
-                .put("base_size", JSONArray(listOf(364, 10)))
+                .put("base_size", JSONArray(listOf(13, 5)))
                 .toString(2).toByteArray(Charsets.UTF_8)
             if (bedrock.putIfAbsent("textures/ui/experiencebarempty.json", emptyJson) == null) written++
             if (bedrock.putIfAbsent("textures/ui/experiencebarfull.json", fullJson) == null) written++
 
+            // The HUD tiles experiencenub horizontally above the bar. A fully
+            // transparent 11x5 override prevents the vanilla nub from showing
+            // through a Java-derived bar. Swim's legacy achievement placeholders
+            // are also transparent: nub.png is 1x1 and notnub.png is 11x5.
+            fun transparentPng(width: Int, height: Int): ByteArray {
+                val transparent = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                val result = encodePng(transparent)
+                transparent.recycle()
+                return result
+            }
+            val transparentNub = transparentPng(11, 5)
+            val transparentAchievementNub = transparentPng(1, 1)
+            val transparentAchievementNotNub = transparentPng(11, 5)
+            if (bedrock.putIfAbsent("textures/ui/experiencenub.png", transparentNub) == null) written++
+            if (bedrock.putIfAbsent("textures/gui/achievements/nub.png", transparentAchievementNub) == null) written++
+            if (bedrock.putIfAbsent("textures/gui/achievements/notnub.png", transparentAchievementNotNub) == null) written++
+
             emptyCrop.recycle()
             fullCrop.recycle()
-            if (emptyScaled !== emptyCrop) emptyScaled.recycle()
-            if (fullScaled !== fullCrop) fullScaled.recycle()
         } else {
             warnings += "The Java icons.png dimensions do not contain the expected XP bar rows; XP bar extraction was skipped."
         }
