@@ -144,6 +144,7 @@ object PackConverter {
             appendLine("Java2Bedrock Porter 0.2.0")
             appendLine("Source pack format: $sourceVersion")
             appendLine("Converted PNG textures: $textureCount")
+            appendLine("Generated Bedrock bed color textures: $bedTextureCount")
             appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
             appendLine("Potion-effect icons extracted: $potionEffectIconCount")
             appendLine("Particle atlas hit/critical row adapted: $particleAtlasFixCount")
@@ -2610,10 +2611,13 @@ object PackConverter {
         val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }
         val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
         if (source == null) { warnings += "The Java title/minecraft.png texture could not be decoded; Bedrock title.png was skipped."; return 0 }
-        if (source.width < 155 || source.height < 89 || source.width % 256 != 0 || source.height % 256 != 0) {
+        if (source.width % 256 != 0 || source.height % 256 != 0) {
             source.recycle(); warnings += "The Java title/minecraft.png atlas is not a supported 256-based texture; Bedrock title.png was skipped."; return 0
         }
         val scale = source.width / 256
+        if (source.width < 155 * scale || source.height < 89 * scale) {
+            source.recycle(); warnings += "The Java title/minecraft.png atlas is too small for its scaled logo regions; Bedrock title.png was skipped."; return 0
+        }
         val pieceWidth = 155 * scale
         val pieceHeight = 44 * scale
         val rightTop = 45 * scale
