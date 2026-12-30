@@ -107,7 +107,7 @@ object PackConverter {
         applyReferenceFallbackScreens(files, root, bedrock, warnings)
         val adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
         removeCustomVillagerUi(bedrock)
-        applyReferenceContainerPatches(bedrock)
+        applyReferenceContainerPatches(bedrock, warnings)
         val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
@@ -1739,7 +1739,7 @@ object PackConverter {
 
     /** Bundles generic panel/slot art so absent Java container textures do not need a fallback ZIP. */
     /** Applies small layout corrections verified against the supplied reference pack. */
-    private fun applyReferenceContainerPatches(bedrock: MutableMap<String, ByteArray>) {
+    private fun applyReferenceContainerPatches(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>) {
         val path = "ui/container.json"
         val bytes = bedrock[path]
         if (bytes != null) {
@@ -1912,7 +1912,6 @@ object PackConverter {
                     val keys = mutableListOf<String>()
                     val iterator = value.keys()
                     while (iterator.hasNext()) keys += iterator.next()
-                    var directBubbleReference = false
                     for (key in keys) {
                         val child = value.opt(key)
                         if (child is String) {
@@ -1921,7 +1920,6 @@ object PackConverter {
                                 value.put(key, replacement)
                                 changed = true
                                 if (child == "textures/ui/packs_java/brewing_bubbles") {
-                                    directBubbleReference = true
                                     hasBubble = true
                                 }
                             }
