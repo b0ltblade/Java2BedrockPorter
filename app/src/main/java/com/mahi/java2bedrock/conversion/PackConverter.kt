@@ -610,17 +610,17 @@ object PackConverter {
                     val arrow = Bitmap.createBitmap(brewing, 176, 0, 9, 28)
                     bedrock["textures/gui/newgui/brewing_arrow.png"] = encodePng(arrow)
                     arrow.recycle()
-                    // Keep the existing two-pixel left inset and include the full
-                    // 11-pixel Java bubble strip, including its previously omitted
-                    // rightmost source column. The output gains one pixel on the right.
-                    val bubbles = Bitmap.createBitmap(13, 29, Bitmap.Config.ARGB_8888)
-                    val bubbleSource = IntArray(11 * 29)
-                    val bubbleShifted = IntArray(13 * 29)
-                    brewing.getPixels(bubbleSource, 0, 11, 185, 0, 11, 29)
+                    // Keep the two-pixel left inset and include all 12 source columns
+                    // from x=185 through x=196. This adds the next missing right-edge
+                    // pixel column while preserving every previously extracted column.
+                    val bubbles = Bitmap.createBitmap(14, 29, Bitmap.Config.ARGB_8888)
+                    val bubbleSource = IntArray(12 * 29)
+                    val bubbleShifted = IntArray(14 * 29)
+                    brewing.getPixels(bubbleSource, 0, 12, 185, 0, 12, 29)
                     for (y in 0 until 29) {
-                        System.arraycopy(bubbleSource, y * 11, bubbleShifted, y * 13 + 2, 11)
+                        System.arraycopy(bubbleSource, y * 12, bubbleShifted, y * 14 + 2, 12)
                     }
-                    bubbles.setPixels(bubbleShifted, 0, 13, 0, 0, 13, 29)
+                    bubbles.setPixels(bubbleShifted, 0, 14, 0, 0, 14, 29)
                     bedrock["textures/gui/newgui/brewing_bubbles.png"] = encodePng(bubbles)
                     bubbles.recycle()
                     // Java 1.8.9 has no brewing fuel-progress artwork. Preserve its
