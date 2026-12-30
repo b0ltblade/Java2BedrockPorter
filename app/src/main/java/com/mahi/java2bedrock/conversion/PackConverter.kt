@@ -93,6 +93,7 @@ object PackConverter {
         val experienceAssetCount = convertExperienceBarAssets(files, root, bedrock, warnings)
         val potionTextureCount = generatePotionVariants(bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
+        val bedTextureCount = convertBedTextures(files, root, bedrock, warnings)
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         applyContainerFamilyAliases(bedrock)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
@@ -2356,8 +2357,253 @@ object PackConverter {
     }
 
     /**
-     * Reassembles the Java 1.8.9 main-menu logo from the two 155x44 atlas pieces
-     * drawn side by side by the Java main-menu renderer.
+     * Rebuilds the six legacy Java bed faces into Bedrock's 64x64-style bed UV
+     * atlas, then generates the sixteen Bedrock dye variants from the same
+     * pack artwork. Existing modern Java entity-bed textures take precedence.
+     */
+    private fun convertBedTextures(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val entityBedPrefix = "${root}assets/minecraft/textures/entity/bed/"
+        if (files.keys.any { it.startsWith(entityBedPrefix) && it.endsWith(".png", true) }) return 0
+
+        val names = listOf(
+            "bed_head_top", "bed_head_side", "bed_head_end",
+            "bed_feet_top", "bed_feet_side", "bed_feet_end"
+        )
+        val decoded = linkedMapOf<String, Bitmap>()
+        for (name in names) {
+            val candidates = listOf(
+                "${root}assets/minecraft/textures/blocks/$name.png",
+                "${root}assets/minecraft/textures/block/$name.png"
+            )
+            val path = candidates.firstOrNull(files::containsKey) ?: run {
+                decoded.values.forEach(Bitmap::recycle)
+                if (names.any { n ->
+                    files.containsKey("${root}assets/minecraft/textures/blocks/$n.png") ||
+                        files.containsKey("${root}assets/minecraft/textures/block/$n.png")
+                }) warnings += "Legacy bed conversion needs all six Java bed face textures; '$name.png' is missing."
+                return 0
+            }
+            val bytes = files[path] ?: continue
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (bitmap == null) {
+                decoded.values.forEach(Bitmap::recycle)
+                warnings += "Could not decode Java bed face '$name.png'; Bedrock bed textures were skipped."
+                return 0
+            }
+            decoded[name] = bitmap
+        }
+
+        val headTop = decoded.getValue("bed_head_top")
+        val faceSize = headTop.width
+        val allValid = faceSize > 0 && faceSize == headTop.height && faceSize <= 512 &&
+            decoded.values.all { it.width == faceSize && it.height == faceSize }
+        if (!allValid) {
+            decoded.values.forEach(Bitmap::recycle)
+            warnings += "Java bed face textures must all be equal square images up to 512x512; Bedrock bed conversion was skipped."
+            return 0
+        }
+
+        val bedAtlas = assembleBedAtlas(decoded, bedrock["textures/blocks/planks_oak.png"])
+        decoded.values.forEach(Bitmap::recycle)
+        if (bedAtlas == null) {
+            warnings += "Could not assemble the Java bed faces into Bedrock's bed texture layout."
+            return 0
+        }
+
+        val atlasBytes = encodePng(bedAtlas)
+        bedrock["textures/entity/bed/red.png"] = atlasBytes
+        val colors = linkedMapOf(
+            "black" to intArrayOf(20, 20, 20),
+            "blue" to intArrayOf(20, 20, 255),
+            "brown" to intArrayOf(120, 75, 40),
+            "cyan" to intArrayOf(20, 165, 165),
+            "gray" to intArrayOf(120, 120, 120),
+            "green" to intArrayOf(100, 200, 20),
+            "light_blue" to intArrayOf(40, 150, 220),
+            "lime" to intArrayOf(120, 255, 25),
+            "magenta" to intArrayOf(190, 60, 180),
+            "orange" to intArrayOf(255, 127, 25),
+            "pink" to intArrayOf(245, 140, 170),
+            "purple" to intArrayOf(130, 45, 180),
+            "silver" to intArrayOf(180, 180, 180),
+            "white" to intArrayOf(240, 240, 240),
+            "yellow" to intArrayOf(255, 190, 25)
+        )
+        val baseDraw = kotlin.math.round(bedAtlas.width / 10.6666666667).toInt()
+        val firstRegion = android.graphics.Rect(
+            bedAtlas.width / 32,
+            baseDraw + bedAtlas.height / 8,
+            bedAtlas.width / 32 + bedAtlas.width / 4 + bedAtlas.width / 8,
+            baseDraw + bedAtlas.height / 8 + bedAtlas.width / 4 + bedAtlas.width / 8
+        )
+        val secondRegion = android.graphics.Rect(
+            baseDraw + bedAtlas.width / 4,
+            bedAtlas.width / 32,
+            baseDraw + bedAtlas.width / 2,
+            bedAtlas.width / 32 + baseDraw - bedAtlas.width / 32
+        )
+        for ((name, tint) in colors) {
+            val variant = bedAtlas.copy(Bitmap.Config.ARGB_8888, true)
+            tintBedRegion(bedAtlas, variant, firstRegion, tint)
+            tintBedRegion(bedAtlas, variant, secondRegion, tint)
+            bedrock["textures/entity/bed/$name.png"] = encodePng(variant)
+            variant.recycle()
+        }
+        bedAtlas.recycle()
+        return colors.size + 1
+    }
+
+    private fun assembleBedAtlas(faces: Map<String, Bitmap>, planksBytes: ByteArray?): Bitmap? {
+        val headTop = faces.getValue("bed_head_top")
+        val headSide = faces.getValue("bed_head_side")
+        val headEnd = faces.getValue("bed_head_end")
+        val feetTop = faces.getValue("bed_feet_top")
+        val feetSide = faces.getValue("bed_feet_side")
+        val feetEnd = faces.getValue("bed_feet_end")
+        val faceSize = headTop.width
+        val outputSize = faceSize * 4
+        val baseDraw = kotlin.math.round(outputSize / 10.6666666667).toInt()
+        val feetHeight = kotlin.math.round(feetSide.height / 5.33333333333).toInt().coerceAtLeast(1)
+        val feetStart = (0 until feetSide.height).firstOrNull { y ->
+            (0 until feetSide.width).any { x -> android.graphics.Color.alpha(feetSide.getPixel(x, y)) > 0 }
+        } ?: 0
+        val output = Bitmap.createBitmap(outputSize, outputSize, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = false
+            isFilterBitmap = false
+            isDither = false
+        }
+
+        fun drawFace(source: Bitmap, x: Int, y: Int, rotation: Int = 0, flipH: Boolean = false, flipV: Boolean = false, sourceOffsetX: Int = 0) {
+            val transformed = transformBedFace(source, rotation, flipH, flipV)
+            canvas.save()
+            canvas.clipRect(x.toFloat(), y.toFloat(), (x + source.width).toFloat(), (y + source.height).toFloat())
+            canvas.drawBitmap(transformed, (x - sourceOffsetX).toFloat(), y.toFloat(), paint)
+            canvas.restore()
+            transformed.recycle()
+        }
+
+        drawFace(headTop, baseDraw, baseDraw, rotation = 90)
+        drawFace(feetTop, baseDraw, baseDraw + faceSize, rotation = 90)
+        drawFace(headSide, baseDraw + headSide.width, baseDraw, rotation = 90, sourceOffsetX = feetStart)
+        drawFace(headSide, -feetHeight, baseDraw, rotation = 90, flipH = true)
+        drawFace(feetSide, baseDraw + feetSide.width, baseDraw + feetTop.height, rotation = 90, sourceOffsetX = feetStart)
+        drawFace(feetSide, -feetHeight, baseDraw + feetTop.height, rotation = 90, flipH = true)
+        drawFace(feetEnd, baseDraw + feetEnd.width, -feetHeight, rotation = 180)
+        drawFace(headEnd, baseDraw, -feetHeight, rotation = 180)
+
+        if (planksBytes != null) {
+            val planks = BitmapFactory.decodeByteArray(planksBytes, 0, planksBytes.size)
+            if (planks != null) {
+                val scaled = Bitmap.createScaledBitmap(planks, faceSize, faceSize, false)
+                val plankX = baseDraw + feetSide.width * 2 - feetStart - feetHeight
+                canvas.drawBitmap(scaled, plankX.toFloat(), baseDraw.toFloat(), paint)
+                canvas.drawBitmap(scaled, plankX.toFloat(), (baseDraw + feetTop.width).toFloat(), paint)
+                if (scaled !== planks) scaled.recycle()
+                planks.recycle()
+            }
+        }
+
+        fun cropBottom(source: Bitmap, fromRight: Boolean): Bitmap {
+            val left = if (fromRight) source.width - feetHeight else 0
+            return Bitmap.createBitmap(source, left, source.height - feetHeight, feetHeight, feetHeight)
+        }
+        fun drawFoot(source: Bitmap, xCell: Int, yCell: Int) {
+            canvas.drawBitmap(source, (feetHeight * xCell).toFloat(),
+                (baseDraw + headTop.width * 2 + feetHeight * yCell).toFloat(), paint)
+        }
+
+        val endFoot0 = cropBottom(feetEnd, false)
+        val endFoot1 = cropBottom(feetEnd, true)
+        val sideEndFoot = cropBottom(feetSide, false)
+        val headFoot0 = cropBottom(headEnd, false)
+        val headFoot1 = cropBottom(headEnd, true)
+        val sideHeadFoot = cropBottom(headEnd, true)
+
+        val endFoot0Flip = transformBedFace(endFoot0, 0, flipV = true)
+        val endFoot1Flip = transformBedFace(endFoot1, 0, flipV = true)
+        val headFoot0Flip = transformBedFace(headFoot0, 0, flipV = true)
+        val headFoot1Flip = transformBedFace(headFoot1, 0, flipV = true)
+        val sideEnd90 = transformBedFace(sideEndFoot, 90)
+        val sideEnd270 = transformBedFace(sideEndFoot, 270)
+        val sideHead90 = transformBedFace(sideHeadFoot, 90)
+        val sideHead270 = transformBedFace(sideHeadFoot, 270)
+
+        drawFoot(endFoot0Flip, 2, 2)
+        val endFoot0FlipH = transformBedFace(endFoot0Flip, 0, flipH = true)
+        drawFoot(endFoot0FlipH, 1, 2)
+        drawFoot(endFoot1Flip, 6, 2)
+        val endFoot1FlipH = transformBedFace(endFoot1Flip, 0, flipH = true)
+        drawFoot(endFoot1FlipH, 5, 2)
+        drawFoot(sideEnd270, 0, 3)
+        drawFoot(sideEnd270, 4, 3)
+        drawFoot(sideEnd90, 2, 3)
+        drawFoot(sideEnd90, 6, 3)
+        drawFoot(sideHead270, 0, 1)
+        drawFoot(sideHead90, 2, 1)
+        drawFoot(sideHead270, 4, 1)
+        drawFoot(sideHead90, 6, 1)
+        val headFoot0FlipH = transformBedFace(headFoot0Flip, 0, flipH = true)
+        drawFoot(headFoot0FlipH, 5, 0)
+        drawFoot(endFoot0Flip, 6, 0)
+        val headFoot1FlipH = transformBedFace(headFoot1Flip, 0, flipH = true)
+        drawFoot(headFoot1FlipH, 1, 0)
+        drawFoot(endFoot1Flip, 2, 0)
+        drawFoot(endFoot0, 3, 3)
+        drawFoot(endFoot1, 7, 3)
+        drawFoot(headFoot0, 7, 1)
+        drawFoot(headFoot1, 3, 1)
+
+        listOf(endFoot0, endFoot1, sideEndFoot, headFoot0, headFoot1, sideHeadFoot,
+            endFoot0Flip, endFoot1Flip, headFoot0Flip, headFoot1Flip, sideEnd90, sideEnd270,
+            sideHead90, sideHead270, endFoot0FlipH, endFoot1FlipH, headFoot0FlipH, headFoot1FlipH
+        ).forEach(Bitmap::recycle)
+        return output
+    }
+
+    private fun transformBedFace(source: Bitmap, rotation: Int, flipH: Boolean = false, flipV: Boolean = false): Bitmap {
+        val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+        val paint = android.graphics.Paint().apply { isAntiAlias = false; isFilterBitmap = false; isDither = false }
+        canvas.translate(source.width / 2f, source.height / 2f)
+        if (rotation != 0) canvas.rotate(rotation.toFloat())
+        canvas.scale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+        canvas.drawBitmap(source, -source.width / 2f, -source.height / 2f, paint)
+        return output
+    }
+
+    private fun tintBedRegion(source: Bitmap, destination: Bitmap, region: android.graphics.Rect, tint: IntArray) {
+        val left = region.left.coerceIn(0, source.width)
+        val top = region.top.coerceIn(0, source.height)
+        val right = region.right.coerceIn(0, source.width)
+        val bottom = region.bottom.coerceIn(0, source.height)
+        if (left >= right || top >= bottom) return
+        for (y in top until bottom) {
+            for (x in left until right) {
+                val pixel = source.getPixel(x, y)
+                val alpha = android.graphics.Color.alpha(pixel)
+                if (alpha < 4) continue
+                val gray = ((android.graphics.Color.red(pixel) * 299 +
+                    android.graphics.Color.green(pixel) * 587 +
+                    android.graphics.Color.blue(pixel) * 114 + 500) / 1000)
+                val red = (gray * tint[0] * 3f / 256f).toInt().coerceAtMost(255)
+                val green = (gray * tint[1] * 3f / 256f).toInt().coerceAtMost(255)
+                val blue = (gray * tint[2] * 3f / 256f).toInt().coerceAtMost(255)
+                destination.setPixel(x, y, android.graphics.Color.argb(alpha, red, green, blue))
+            }
+        }
+    }
+
+    /**
+     * Reassembles the Java 1.8.9 main-menu logo. The right-hand atlas piece
+     * contains transparent padding; trim that padding instead of emitting a
+     * 310-pixel-wide logo canvas with an empty tail.
      */
     private fun convertTitleLogo(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         val bytes = files[root + "assets/minecraft/textures/gui/title/minecraft.png"] ?: return 0
@@ -2370,13 +2616,31 @@ object PackConverter {
         val scale = source.width / 256
         val pieceWidth = 155 * scale
         val pieceHeight = 44 * scale
-        val output = Bitmap.createBitmap(pieceWidth * 2, pieceHeight, Bitmap.Config.ARGB_8888)
+        val rightTop = 45 * scale
+        val rightBottom = 89 * scale
+        var rightContentWidth = 0
+        val rightPixels = IntArray(pieceWidth * pieceHeight)
+        source.getPixels(rightPixels, 0, pieceWidth, 0, rightTop, pieceWidth, pieceHeight)
+        for (y in 0 until pieceHeight) {
+            for (x in pieceWidth - 1 downTo 0) {
+                if (android.graphics.Color.alpha(rightPixels[y * pieceWidth + x]) > 0) {
+                    rightContentWidth = maxOf(rightContentWidth, x + 1)
+                    break
+                }
+            }
+        }
+        if (rightContentWidth == 0) {
+            source.recycle()
+            warnings += "The right-hand Java title logo piece is transparent; Bedrock title.png was skipped."
+            return 0
+        }
+        val output = Bitmap.createBitmap(pieceWidth + rightContentWidth, pieceHeight, Bitmap.Config.ARGB_8888)
         val canvas = android.graphics.Canvas(output)
         val paint = android.graphics.Paint().apply { isAntiAlias = false; isFilterBitmap = false; isDither = false }
-        val left = android.graphics.Rect(0, 0, pieceWidth, pieceHeight)
-        val right = android.graphics.Rect(0, 45 * scale, pieceWidth, 89 * scale)
-        canvas.drawBitmap(source, left, android.graphics.Rect(0, 0, pieceWidth, pieceHeight), paint)
-        canvas.drawBitmap(source, right, android.graphics.Rect(pieceWidth, 0, pieceWidth * 2, pieceHeight), paint)
+        canvas.drawBitmap(source, android.graphics.Rect(0, 0, pieceWidth, pieceHeight),
+            android.graphics.Rect(0, 0, pieceWidth, pieceHeight), paint)
+        canvas.drawBitmap(source, android.graphics.Rect(0, rightTop, rightContentWidth, rightBottom),
+            android.graphics.Rect(pieceWidth, 0, pieceWidth + rightContentWidth, pieceHeight), paint)
         bedrock["textures/ui/title.png"] = encodePng(output)
         output.recycle(); source.recycle()
         return 1
