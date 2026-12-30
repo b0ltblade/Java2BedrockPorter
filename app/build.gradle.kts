@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.2.18"
+        versionCode = 20
+        versionName = "0.2.19"
     }
     buildFeatures { compose = true }
     compileOptions {

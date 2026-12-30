@@ -85,6 +85,7 @@ object PackConverter {
 
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
+        val flipbookAnimationCount = convertFlipbookAnimations(files, root, bedrock, warnings)
         val particleAtlasFixCount = convertParticleAtlas(files, root, bedrock, warnings)
         // These advanced item/UI conversions read source assets directly and do not alter container conversion.
         val itemBackgroundFixCount = removeItemCornerColor(bedrock)
@@ -129,8 +130,8 @@ object PackConverter {
         if (files.keys.any { it.contains("optifine/") || it.contains("citresewn/") || it.contains("mcpatcher/") }) {
             warnings += "OptiFine/CIT features were detected but are not directly supported by this converter."
         }
-        if (files.keys.any { it.endsWith(".mcmeta") }) {
-            warnings += "Minecraft .mcmeta files were detected. Animation metadata conversion is reserved for Stage 3; other metadata may also need manual adaptation."
+        if (files.keys.any { it.endsWith(".mcmeta", true) && !it.endsWith(".png.mcmeta", true) }) {
+            warnings += "Non-texture Java .mcmeta metadata was detected. Only block texture animation metadata is converted; other metadata needs separate compatibility handling."
         }
 
         if (textureCount == 0) warnings += "No PNG textures were found in a recognized Java assets/<namespace>/textures directory."
@@ -144,6 +145,7 @@ object PackConverter {
             appendLine("Java2Bedrock Porter 0.2.0")
             appendLine("Source pack format: $sourceVersion")
             appendLine("Converted PNG textures: $textureCount")
+            appendLine("Converted Java block animations to Bedrock flipbooks: $flipbookAnimationCount")
             appendLine("Generated Bedrock bed color textures: $bedTextureCount")
             appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
             appendLine("Potion-effect icons extracted: $potionEffectIconCount")
@@ -250,6 +252,199 @@ object PackConverter {
             }
         }
         return converted
+    }
+
+    private data class JavaAnimationFrame(val index: Int, val duration: Int)
+
+    /**
+     * Converts Java PNG sidecar animation metadata into Bedrock terrain-atlas
+     * flipbooks. Bedrock flipbooks animate terrain atlas tiles; item-atlas
+     * animations are not part of the documented flipbook system, so animated
+     * item strips are reduced to their first frame instead of being stretched.
+     */
+    private fun convertFlipbookAnimations(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val entries = JSONArray()
+        var converted = 0
+        var unsupportedItems = 0
+        var skipped = 0
+        val sidecars = files.keys.filter { it.startsWith("${root}assets/") && it.endsWith(".png.mcmeta", true) }
+
+        for (metaPath in sidecars) {
+            val pngPath = metaPath.removeSuffix(".mcmeta")
+            val relative = pngPath.removePrefix(root)
+            val parts = relative.split('/')
+            if (parts.size < 5 || parts[0] != "assets" || parts[2] != "textures") continue
+            val namespace = parts[1]
+            val sourceCategory = parts[3]
+            val targetCategory = when (sourceCategory) {
+                "block", "blocks" -> "blocks"
+                "item", "items" -> "items"
+                else -> continue
+            }
+            if (namespace != "minecraft") {
+                warnings += "Animated texture '$relative' uses a custom Java namespace. Its Bedrock atlas registration cannot be inferred safely and was skipped."
+                skipped++
+                continue
+            }
+            val tail = parts.drop(4).joinToString("/")
+            val targetTail = if (targetCategory == "blocks") when (tail) {
+                "fire_layer_0.png" -> "fire_0.png"
+                "fire_layer_1.png" -> "fire_1.png"
+                else -> tail
+            } else tail
+            val targetPng = "textures/$targetCategory/$targetTail"
+            val pngBytes = files[pngPath]
+            if (pngBytes == null || !bedrock.containsKey(targetPng)) {
+                warnings += "Animation metadata '$metaPath' has no converted PNG at '$targetPng'; its animation was skipped."
+                skipped++
+                continue
+            }
+
+            val source = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size)
+            if (source == null) {
+                warnings += "Could not decode animated texture '$relative'; its animation was skipped."
+                skipped++
+                continue
+            }
+            try {
+                val metadata = JSONObject(String(files.getValue(metaPath), Charsets.UTF_8))
+                val animation = metadata.optJSONObject("animation")
+                if (animation == null) {
+                    warnings += "Texture metadata '$metaPath' has no animation object; it was ignored."
+                    skipped++
+                    continue
+                }
+                val defaultDuration = animation.optInt("frametime", 1).coerceAtLeast(1)
+                val frameWidth = animation.optInt("width", source.width).takeIf { it > 0 } ?: source.width
+                val frameHeight = animation.optInt("height", frameWidth).takeIf { it > 0 } ?: frameWidth
+                if (source.width % frameWidth != 0 || source.height % frameHeight != 0 ||
+                    frameWidth != frameHeight || frameWidth > 4096) {
+                    warnings += "Animated texture '$relative' uses non-square or invalid frame dimensions (${frameWidth}x$frameHeight); Bedrock flipbook conversion was skipped."
+                    skipped++
+                    continue
+                }
+                val columns = source.width / frameWidth
+                val rows = source.height / frameHeight
+                val frameCount = columns * rows
+                if (frameCount < 2 || frameCount > 2048) {
+                    warnings += "Animated texture '$relative' contains an unsupported number of frames ($frameCount); its animation was skipped."
+                    skipped++
+                    continue
+                }
+
+                val sourceFrames = animation.optJSONArray("frames")
+                val frameSequence = mutableListOf<JavaAnimationFrame>()
+                if (sourceFrames == null) {
+                    for (index in 0 until frameCount) frameSequence += JavaAnimationFrame(index, defaultDuration)
+                } else {
+                    for (i in 0 until sourceFrames.length()) {
+                        when (val frame = sourceFrames.opt(i)) {
+                            is Number -> frameSequence += JavaAnimationFrame(frame.toInt(), defaultDuration)
+                            is JSONObject -> {
+                                val index = frame.optInt("index", -1)
+                                val duration = frame.optInt("time", defaultDuration).coerceAtLeast(1)
+                                if (index >= 0) frameSequence += JavaAnimationFrame(index, duration)
+                            }
+                        }
+                    }
+                }
+                if (frameSequence.isEmpty() || frameSequence.any { it.index !in 0 until frameCount }) {
+                    warnings += "Animated texture '$relative' contains an empty or out-of-range frame sequence; its animation was skipped."
+                    skipped++
+                    continue
+                }
+
+                // Bedrock's terrain flipbook frames are stored as a vertical strip.
+                // Repack Java's row-major frame grid into that layout when needed.
+                val verticalStrip = Bitmap.createBitmap(frameWidth, frameHeight * frameCount, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(verticalStrip)
+                val paint = android.graphics.Paint().apply {
+                    isAntiAlias = false
+                    isFilterBitmap = false
+                    isDither = false
+                }
+                for (index in 0 until frameCount) {
+                    val srcX = (index % columns) * frameWidth
+                    val srcY = (index / columns) * frameHeight
+                    val srcRect = android.graphics.Rect(srcX, srcY, srcX + frameWidth, srcY + frameHeight)
+                    val dstRect = android.graphics.Rect(0, index * frameHeight, frameWidth, (index + 1) * frameHeight)
+                    canvas.drawBitmap(source, srcRect, dstRect, paint)
+                }
+                val stripBytes = encodePng(verticalStrip)
+                verticalStrip.recycle()
+
+                if (targetCategory == "items") {
+                    // Bedrock's documented flipbook registry targets terrain atlas
+                    // tiles, not the item atlas. Keep the first Java animation frame
+                    // as a correctly sized static item instead of a tall distorted icon.
+                    val first = frameSequence.first().index
+                    val firstBitmap = Bitmap.createBitmap(source, (first % columns) * frameWidth, (first / columns) * frameHeight, frameWidth, frameHeight)
+                    bedrock[targetPng] = encodePng(firstBitmap)
+                    firstBitmap.recycle()
+                    unsupportedItems++
+                    continue
+                }
+
+                bedrock[targetPng] = stripBytes
+                val output = JSONObject()
+                    .put("flipbook_texture", targetPng.removeSuffix(".png"))
+                    .put("atlas_tile", targetTail.substringAfterLast('/').removeSuffix(".png"))
+                val uniqueDurations = frameSequence.map { it.duration }.distinct()
+                if (sourceFrames == null) {
+                    output.put("ticks_per_frame", defaultDuration)
+                } else if (uniqueDurations.size == 1) {
+                    output.put("ticks_per_frame", uniqueDurations.first())
+                    output.put("frames", JSONArray().also { array -> frameSequence.forEach { array.put(it.index) } })
+                } else {
+                    val unit = uniqueDurations.reduce(::greatestCommonDivisor).coerceAtLeast(1)
+                    val expandedSize = frameSequence.sumOf { it.duration / unit }
+                    if (expandedSize > 4096) {
+                        warnings += "Animated texture '$relative' has too many timing repeats to represent safely in Bedrock; its animation was skipped."
+                        skipped++
+                        continue
+                    }
+                    output.put("ticks_per_frame", unit)
+                    val outputFrames = JSONArray()
+                    frameSequence.forEach { frame ->
+                        repeat((frame.duration / unit).coerceAtLeast(1)) { outputFrames.put(frame.index) }
+                    }
+                    output.put("frames", outputFrames)
+                }
+                if (animation.has("interpolate")) output.put("blend_frames", animation.optBoolean("interpolate", false))
+                entries.put(output)
+                converted++
+            } catch (e: Exception) {
+                warnings += "Could not convert animation metadata '$metaPath': ${e.message ?: "invalid metadata"}."
+                skipped++
+            } finally {
+                source.recycle()
+            }
+        }
+
+        if (entries.length() > 0) {
+            bedrock["textures/flipbook_textures.json"] = entries.toString(2).toByteArray(Charsets.UTF_8)
+        }
+        if (unsupportedItems > 0) {
+            warnings += "$unsupportedItems animated item texture(s) were kept as their first frame. Bedrock's documented flipbook_textures.json system targets the terrain atlas, not the item atlas."
+        }
+        if (skipped > 0) warnings += "$skipped Java texture animation(s) could not be represented safely in Bedrock flipbook metadata."
+        return converted
+    }
+
+    private fun greatestCommonDivisor(a: Int, b: Int): Int {
+        var x = a
+        var y = b
+        while (y != 0) {
+            val remainder = x % y
+            x = y
+            y = remainder
+        }
+        return x.coerceAtLeast(1)
     }
 
     /**
