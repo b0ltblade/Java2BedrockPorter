@@ -1754,8 +1754,14 @@ object PackConverter {
         // the seam row from the left and right edges, without sampling centerX.
         draw(0, 0, left, top + 1, 0, 0)
         draw(regionWidth - right, 0, right, top + 1, left + 1, 0)
+        // Restore the vertical centre-column pieces only. The top strip uses
+        // the same height as the extended top corners; the bottom strip uses
+        // the bottom-corner height. Both are exactly one source pixel wide.
+        val centerX = regionWidth / 2
+        draw(centerX, 0, 1, top + 1, left, 0)
         draw(0, regionHeight - bottom, left, bottom, 0, top + 1)
         draw(regionWidth - right, regionHeight - bottom, right, bottom, left + 1, top + 1)
+        draw(centerX, regionHeight - bottom, 1, bottom, left, top + 1)
         return output
     }
 
