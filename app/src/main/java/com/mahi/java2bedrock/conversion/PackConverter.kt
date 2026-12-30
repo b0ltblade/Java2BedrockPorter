@@ -85,6 +85,7 @@ object PackConverter {
 
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
+        val particleAtlasFixCount = convertParticleAtlas(files, root, bedrock, warnings)
         // These advanced item/UI conversions read source assets directly and do not alter container conversion.
         val itemBackgroundFixCount = removeItemCornerColor(bedrock)
         val potionEffectIconCount = convertPotionEffectIcons(files, root, bedrock, warnings)
@@ -112,6 +113,7 @@ object PackConverter {
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
         val miscCount = convertMiscAssets(files, root, bedrock, warnings)
+        val titleLogoCount = convertTitleLogo(files, root, bedrock, warnings)
         val skyFaceCount = convertSky(files, root, bedrock, warnings)
         val soundResult = convertSounds(files, root, bedrock, warnings)
         val languageCount = convertLanguages(files, root, bedrock, warnings)
@@ -143,6 +145,7 @@ object PackConverter {
             appendLine("Converted PNG textures: $textureCount")
             appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
             appendLine("Potion-effect icons extracted: $potionEffectIconCount")
+            appendLine("Particle atlas hit/critical row adapted: $particleAtlasFixCount")
             appendLine("Crosshair UI assets generated: $advancedIconCount")
             appendLine("Experience-bar UI assets generated: $experienceAssetCount")
             appendLine("Potion texture variants generated: $potionTextureCount")
@@ -150,6 +153,7 @@ object PackConverter {
             appendLine("Converted language files: $languageCount")
             appendLine("Converted font images: $fontCount")
             appendLine("Converted miscellaneous assets: $miscCount")
+            appendLine("Converted Minecraft title logos: $titleLogoCount")
             appendLine("Generated sky cubemap faces: $skyFaceCount")
             appendLine("Converted wearable armor textures: $armorCount")
             appendLine("Generated Bedrock GUI atlas overlays: $guiAtlasCount")
@@ -246,6 +250,38 @@ object PackConverter {
         return converted
     }
 
+    /**
+     * Align Java 1.8.9 hit/critical frames with the Bedrock particle atlas.
+     * The supplied reference images show eight 8x8 cells across x=0..63 at y=72.
+     * They alternate between the source cells at (8,32) and (16,32).
+     * Scale the operation for high-resolution resource packs.
+     */
+    private fun convertParticleAtlas(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        val bytes = files[root + "assets/minecraft/textures/particle/particles.png"] ?: return 0
+        val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }
+        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (source == null) { warnings += "The Java particles.png atlas could not be decoded; particle alignment was skipped."; return 0 }
+        if (source.width != source.height || source.width < 128 || source.width % 128 != 0 || source.height < 128) {
+            source.recycle(); warnings += "The Java particles.png atlas is not a supported square 128-based atlas; particle alignment was skipped."; return 0
+        }
+        val scale = source.width / 128
+        val output = source.copy(Bitmap.Config.ARGB_8888, true)
+        if (output == null) { source.recycle(); warnings += "Could not create an editable particles.png atlas."; return 0 }
+        val canvas = android.graphics.Canvas(output)
+        val paint = android.graphics.Paint().apply { isAntiAlias = false; isFilterBitmap = false; isDither = false }
+        for (frame in 0 until 8) {
+            val sourceX = (if (frame % 2 == 0) 8 else 16) * scale
+            val sourceY = 32 * scale
+            val destinationX = frame * 8 * scale
+            val destinationY = 72 * scale
+            val src = android.graphics.Rect(sourceX, sourceY, sourceX + 8 * scale, sourceY + 8 * scale)
+            val dst = android.graphics.Rect(destinationX, destinationY, destinationX + 8 * scale, destinationY + 8 * scale)
+            canvas.drawBitmap(source, src, dst, paint)
+        }
+        bedrock["textures/particle/particles.png"] = encodePng(output)
+        output.recycle(); source.recycle()
+        return 1
+    }
     /** Blast furnace and smoker intentionally use the regular furnace UI assets. */
     private fun applyContainerFamilyAliases(bedrock: MutableMap<String, ByteArray>) {
         listOf(
@@ -361,9 +397,27 @@ object PackConverter {
         }
         if (bitmap.width >= 24 && bitmap.height >= 46) {
             val crop = Bitmap.createBitmap(bitmap, 0, 22, 24, 24)
-            bedrock.putIfAbsent("textures/ui/cell_image_invert.png", encodePng(crop))
+            val selectedSlotPng = encodePng(crop)
+            bedrock.putIfAbsent("textures/ui/cell_image_invert.png", selectedSlotPng)
+            // Both Pocket UI highlight assets use the Java selected-slot frame from widgets.png.
+            bedrock["textures/ui/pocket_ui_highlight_slot.png"] = selectedSlotPng
+            bedrock["textures/ui/pocket_ui_highlight_selected_slot.png"] = selectedSlotPng
             crop.recycle()
-            count++
+            count += 3
+        }
+        // Reuse the exact nine-slice metadata used by button_borderless_dark.json.
+        val borderlessButtonJson = bedrock["textures/ui/button_borderless_dark.json"]
+        if (borderlessButtonJson != null) {
+            listOf(
+                "textures/ui/disabledButtonNoBorder.json",
+                "textures/ui/pocket_button_hover.json",
+                "textures/ui/pocket_button_pressed.json"
+            ).forEach { target ->
+                bedrock[target] = borderlessButtonJson
+                count++
+            }
+        } else {
+            warnings += "Could not create button JSON sidecars because textures/ui/button_borderless_dark.json was not found."
         }
         if (bitmap.width > 0 && bitmap.height > 0) {
             val crop = Bitmap.createBitmap(bitmap, 0, 0, 1, 1)
@@ -2050,6 +2104,20 @@ object PackConverter {
             return 0
         }
         var copied = 0
+        // Java 1.8.9 inventory.png stores the status-effect tray above the effect-icon strip.
+        // Bedrock uses textures/ui/effect_background.png (120x32 logical pixels).
+        val inventoryScale = Math.round(sheet.width / 256.0).toInt()
+        val effectPanelWidth = 120 * inventoryScale
+        val effectPanelHeight = 32 * inventoryScale
+        val effectPanelY = 166 * inventoryScale
+        if (inventoryScale > 0 && sheet.width >= effectPanelWidth && sheet.height >= effectPanelY + effectPanelHeight) {
+            val panel = Bitmap.createBitmap(sheet, 0, effectPanelY, effectPanelWidth, effectPanelHeight)
+            bedrock["textures/ui/effect_background.png"] = encodePng(panel)
+            panel.recycle()
+            copied++
+        } else {
+            warnings += "The Java inventory texture did not contain the expected status-effect background region; effect_background.png was skipped."
+        }
         for (i in names.indices) {
             val x = (i % 8) * cell
             val y = startY + (i / 8) * cell
@@ -2285,6 +2353,33 @@ object PackConverter {
             warnings += "MCPatcher sky assets were detected. Their .properties timing/blending rules and cubemap projection are not yet converted; sky conversion remains a follow-up within Advanced Assets."
         }
         return copied
+    }
+
+    /**
+     * Reassembles the Java 1.8.9 main-menu logo from the two 155x44 atlas pieces
+     * drawn side by side by the Java main-menu renderer.
+     */
+    private fun convertTitleLogo(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        val bytes = files[root + "assets/minecraft/textures/gui/title/minecraft.png"] ?: return 0
+        val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }
+        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        if (source == null) { warnings += "The Java title/minecraft.png texture could not be decoded; Bedrock title.png was skipped."; return 0 }
+        if (source.width < 155 || source.height < 89 || source.width % 256 != 0 || source.height % 256 != 0) {
+            source.recycle(); warnings += "The Java title/minecraft.png atlas is not a supported 256-based texture; Bedrock title.png was skipped."; return 0
+        }
+        val scale = source.width / 256
+        val pieceWidth = 155 * scale
+        val pieceHeight = 44 * scale
+        val output = Bitmap.createBitmap(pieceWidth * 2, pieceHeight, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+        val paint = android.graphics.Paint().apply { isAntiAlias = false; isFilterBitmap = false; isDither = false }
+        val left = android.graphics.Rect(0, 0, pieceWidth, pieceHeight)
+        val right = android.graphics.Rect(0, 45 * scale, pieceWidth, 89 * scale)
+        canvas.drawBitmap(source, left, android.graphics.Rect(0, 0, pieceWidth, pieceHeight), paint)
+        canvas.drawBitmap(source, right, android.graphics.Rect(pieceWidth, 0, pieceWidth * 2, pieceHeight), paint)
+        bedrock["textures/ui/title.png"] = encodePng(output)
+        output.recycle(); source.recycle()
+        return 1
     }
 
     /**
