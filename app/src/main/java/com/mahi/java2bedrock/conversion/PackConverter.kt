@@ -147,7 +147,7 @@ object PackConverter {
             appendLine("Source pack format: $sourceVersion")
             appendLine("Converted PNG textures: $textureCount")
             appendLine("Converted Java block animations to Bedrock flipbooks: $flipbookAnimationCount")
-            appendLine("Copied fire_1 to textures/fire_atlas.png: $fireAtlasCount")
+            appendLine("Copied fire_1 to textures/flame_atlas.png: $fireAtlasCount")
             appendLine("Generated Bedrock bed color textures: $bedTextureCount")
             appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
             appendLine("Potion-effect icons extracted: $potionEffectIconCount")
@@ -445,13 +445,13 @@ object PackConverter {
     }
 
     /**
-     * Bedrock's native mob-flame effect reads textures/fire_atlas.png.
+     * Bedrock's native mob-flame effect reads textures/flame_atlas.png.
      * Copy the already-converted Java inner fire layer directly to that exact
      * root textures path; Bedrock handles its native flame animation.
      */
     private fun createFireAtlas(bedrock: MutableMap<String, ByteArray>): Int {
         val fireBytes = bedrock["textures/blocks/fire_1.png"] ?: return 0
-        bedrock["textures/fire_atlas.png"] = fireBytes.copyOf()
+        bedrock["textures/flame_atlas.png"] = fireBytes.copyOf()
         return 1
     }
 
@@ -1884,7 +1884,7 @@ object PackConverter {
                     if (hasBubble && !bubbleOffsetApplied) {
                         val offset = value.optJSONArray("offset")
                         if (offset != null && offset.length() >= 2 && offset.opt(0) is Number) {
-                            offset.put(0, offset.optDouble(0) + 1.0)
+                            offset.put(0, offset.optDouble(0) + 2.0)
                             changed = true
                             bubbleOffsetApplied = true
                         }
