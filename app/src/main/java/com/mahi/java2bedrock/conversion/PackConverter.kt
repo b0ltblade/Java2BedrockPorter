@@ -271,6 +271,12 @@ object PackConverter {
         if (output == null) { source.recycle(); warnings += "Could not create an editable particles.png atlas."; return 0 }
         val canvas = android.graphics.Canvas(output)
         val paint = android.graphics.Paint().apply { isAntiAlias = false; isFilterBitmap = false; isDither = false }
+        // Clear the complete destination strip before rebuilding it. Otherwise the
+        // original particle cells remain underneath transparent pixels in the new frames.
+        canvas.save()
+        canvas.clipRect(0, 72 * scale, 64 * scale, 80 * scale)
+        canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
+        canvas.restore()
         for (frame in 0 until 8) {
             val sourceX = (if (frame % 2 == 0) 8 else 16) * scale
             val sourceY = 32 * scale
@@ -612,19 +618,21 @@ object PackConverter {
                     val arrow = Bitmap.createBitmap(brewing, 176, 0, 9, 28)
                     bedrock["textures/gui/newgui/brewing_arrow.png"] = encodePng(arrow)
                     arrow.recycle()
-                    // Keep the two-pixel left inset and include all 12 source columns
-                    // from x=185 through x=196. This adds the next missing right-edge
-                    // pixel column while preserving every previously extracted column.
-                    val bubbles = Bitmap.createBitmap(14, 29, Bitmap.Config.ARGB_8888)
+                    // Keep the existing 14px extraction (including its two transparent
+                    // columns at the left), then remove only those first two columns.
+                    // The visible/right-side pixels remain at their exact original positions.
+                    val bubbleWithInset = Bitmap.createBitmap(14, 29, Bitmap.Config.ARGB_8888)
                     val bubbleSource = IntArray(12 * 29)
                     val bubbleShifted = IntArray(14 * 29)
                     brewing.getPixels(bubbleSource, 0, 12, 185, 0, 12, 29)
                     for (y in 0 until 29) {
                         System.arraycopy(bubbleSource, y * 12, bubbleShifted, y * 14 + 2, 12)
                     }
-                    bubbles.setPixels(bubbleShifted, 0, 14, 0, 0, 14, 29)
+                    bubbleWithInset.setPixels(bubbleShifted, 0, 14, 0, 0, 14, 29)
+                    val bubbles = Bitmap.createBitmap(bubbleWithInset, 2, 0, 12, 29)
                     bedrock["textures/gui/newgui/brewing_bubbles.png"] = encodePng(bubbles)
                     bubbles.recycle()
+                    bubbleWithInset.recycle()
                     // Java 1.8.9 has no brewing fuel-progress artwork. Preserve its
                     // transparent atlas region so Bedrock does not draw a yellow bar.
                     val fuelBar = Bitmap.createBitmap(brewing, 185, 29, 12, 4)
@@ -2573,8 +2581,11 @@ object PackConverter {
         val canvas = android.graphics.Canvas(output)
         val paint = android.graphics.Paint().apply { isAntiAlias = false; isFilterBitmap = false; isDither = false }
         canvas.translate(source.width / 2f, source.height / 2f)
-        if (rotation != 0) canvas.rotate(rotation.toFloat())
+        // Swim rotates each face first and flips the already-rotated result.
+        // Apply the flip before the rotation in Canvas call order so the resulting
+        // pixel transform matches that sequence (important for the left bed faces).
         canvas.scale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
+        if (rotation != 0) canvas.rotate(rotation.toFloat())
         canvas.drawBitmap(source, -source.width / 2f, -source.height / 2f, paint)
         return output
     }
