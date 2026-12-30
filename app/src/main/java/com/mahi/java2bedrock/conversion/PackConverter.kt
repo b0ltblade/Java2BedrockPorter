@@ -359,6 +359,24 @@ object PackConverter {
                     continue
                 }
 
+                if (targetCategory == "items") {
+                    // Bedrock's documented flipbook registry targets terrain atlas
+                    // tiles, not the item atlas. Keep the first Java animation frame
+                    // as a correctly sized static item instead of a tall distorted icon.
+                    val first = frameSequence.first().index
+                    val firstBitmap = Bitmap.createBitmap(source, (first % columns) * frameWidth, (first / columns) * frameHeight, frameWidth, frameHeight)
+                    bedrock[targetPng] = encodePng(firstBitmap)
+                    firstBitmap.recycle()
+                    unsupportedItems++
+                    continue
+                }
+
+                if (frameWidth.toLong() * frameHeight.toLong() * frameCount.toLong() > 16_777_216L ||
+                    frameHeight.toLong() * frameCount.toLong() > 16_384L) {
+                    warnings += "Animated texture '$relative' is too large to safely repack into a Bedrock vertical frame strip; its animation was skipped."
+                    skipped++
+                    continue
+                }
                 // Bedrock's terrain flipbook frames are stored as a vertical strip.
                 // Repack Java's row-major frame grid into that layout when needed.
                 val verticalStrip = Bitmap.createBitmap(frameWidth, frameHeight * frameCount, Bitmap.Config.ARGB_8888)
@@ -378,19 +396,6 @@ object PackConverter {
                 val stripBytes = encodePng(verticalStrip)
                 verticalStrip.recycle()
 
-                if (targetCategory == "items") {
-                    // Bedrock's documented flipbook registry targets terrain atlas
-                    // tiles, not the item atlas. Keep the first Java animation frame
-                    // as a correctly sized static item instead of a tall distorted icon.
-                    val first = frameSequence.first().index
-                    val firstBitmap = Bitmap.createBitmap(source, (first % columns) * frameWidth, (first / columns) * frameHeight, frameWidth, frameHeight)
-                    bedrock[targetPng] = encodePng(firstBitmap)
-                    firstBitmap.recycle()
-                    unsupportedItems++
-                    continue
-                }
-
-                bedrock[targetPng] = stripBytes
                 val output = JSONObject()
                     .put("flipbook_texture", targetPng.removeSuffix(".png"))
                     .put("atlas_tile", targetTail.substringAfterLast('/').removeSuffix(".png"))
@@ -416,6 +421,7 @@ object PackConverter {
                     output.put("frames", outputFrames)
                 }
                 if (animation.has("interpolate")) output.put("blend_frames", animation.optBoolean("interpolate", false))
+                bedrock[targetPng] = stripBytes
                 entries.put(output)
                 converted++
             } catch (e: Exception) {
