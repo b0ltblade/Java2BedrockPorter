@@ -341,7 +341,42 @@ object PackConverter {
             return output
         }
 
-        val grassTint = intArrayOf(0x79, 0xC0, 0x5A)
+        // Bedrock renders a carried grass block as a pre-tinted item texture,
+        // not as a live biome-colormap tint. Java item tint uses the grass colormap
+        // at the fixed item sample (temperature=0.5, downfall=1.0).
+        // If the pack supplies grass.png, sample that point; otherwise use the
+        // vanilla Bedrock carried-grass tint (#79C05A), matching the reference output.
+        val grassTint = run {
+            val colormapBytes = files["${root}assets/minecraft/textures/colormap/grass.png"]
+            if (colormapBytes != null) {
+                val options = BitmapFactory.Options().apply {
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inScaled = false
+                }
+                val colormap = BitmapFactory.decodeByteArray(colormapBytes, 0, colormapBytes.size, options)
+                if (colormap != null && colormap.width > 0 && colormap.height > 0) {
+                    val temperature = 0.5f
+                    val downfall = 1.0f
+                    val x = ((1.0f - temperature) * (colormap.width - 1)).toInt()
+                        .coerceIn(0, colormap.width - 1)
+                    val y = ((1.0f - temperature * downfall) * (colormap.height - 1)).toInt()
+                        .coerceIn(0, colormap.height - 1)
+                    val color = colormap.getPixel(x, y)
+                    colormap.recycle()
+                    intArrayOf(
+                        android.graphics.Color.red(color),
+                        android.graphics.Color.green(color),
+                        android.graphics.Color.blue(color)
+                    )
+                } else {
+                    colormap?.recycle()
+                    warnings += "The Java grass colormap could not be decoded; vanilla Bedrock carried-grass tint was used."
+                    intArrayOf(0x79, 0xC0, 0x5A)
+                }
+            } else {
+                intArrayOf(0x79, 0xC0, 0x5A)
+            }
+        }
         fun tintGray(gray: Int): Int =
             (255 shl 24) or
                 ((gray * grassTint[0] + 127) / 255 shl 16) or
@@ -370,9 +405,11 @@ object PackConverter {
                 val carriedBitmap = Bitmap.createBitmap(top.width, top.height, Bitmap.Config.ARGB_8888)
                 carriedBitmap.setPixels(carried, 0, top.width, 0, 0, top.width, top.height)
                 val carriedBytes = encodePng(carriedBitmap)
-                bedrock["textures/blocks/grass_carried.png"] = carriedBytes
-                // Keep the explicit Bedrock face-name alias as well.
+                // Keep the carried top as its own explicit atlas texture. The side
+                // uses the separate grass_carried atlas key and must never shadow this.
                 bedrock["textures/blocks/grass_carried_top.png"] = carriedBytes
+                // Retain the legacy vanilla filename as a compatibility alias.
+                bedrock["textures/blocks/grass_carried.png"] = carriedBytes
                 carriedBitmap.recycle()
                 top.recycle()
                 count += 3
@@ -441,7 +478,7 @@ object PackConverter {
             textureData.put("grass_carried", JSONObject().put("textures", "textures/blocks/grass_side_carried"))
         }
         if (topBytes != null) {
-            textureData.put("grass_carried_top", JSONObject().put("textures", "textures/blocks/grass_carried"))
+            textureData.put("grass_carried_top", JSONObject().put("textures", "textures/blocks/grass_carried_top"))
         }
         if (textureData.length() > 0) {
             val terrainJson = runCatching {
@@ -2030,6 +2067,40 @@ object PackConverter {
                     }
                 }
                 patchUncraftableRecipeTint(json)
+
+                // The prepared support JSON intentionally has empty placeholders in
+                // creative_cell_images. The reference pack's uncraftable_tint control
+                // must be created here (not merely patched if it already exists).
+                val creativeCellImages = json.optJSONObject("creative_cell_images")
+                    ?: JSONObject().also { json.put("creative_cell_images", it) }
+                val creativeCellControls = creativeCellImages.optJSONArray("controls")
+                    ?: JSONArray().also { creativeCellImages.put("controls", it) }
+                val uncraftableRedControl = JSONObject().put("uncraftable_tint", JSONObject()
+                    .put("type", "image")
+                    .put("texture", "textures/ui/recipe_book_red_button")
+                    .put("keep_ratio", false)
+                    .put("size", JSONArray().put("100%").put("100%"))
+                    .put("alpha", 0.4)
+                    .put("layer", 3)
+                    .put("bindings", JSONArray().put(JSONObject()
+                        .put("binding_name", "(#container_item_background_texture = 'textures/ui/recipe_book_red_button')")
+                        .put("binding_name_override", "#visible")
+                        .put("binding_type", "collection")
+                        .put("binding_collection_name", "$" + "item_collection_name")
+                        .put("binding_condition", "always"))))
+                var uncraftableRedIndex = -1
+                for (i in 0 until creativeCellControls.length()) {
+                    val wrapper = creativeCellControls.optJSONObject(i) ?: continue
+                    if (wrapper.has("uncraftable_tint")) {
+                        uncraftableRedIndex = i
+                        break
+                    }
+                }
+                if (uncraftableRedIndex >= 0) {
+                    creativeCellControls.put(uncraftableRedIndex, uncraftableRedControl)
+                } else {
+                    creativeCellControls.put(uncraftableRedControl)
+                }
 
                 // Inventory and crafting recipe tabs use the native search-field treatment
                 // that fixed the furnace search bar. Their custom search/toggle textures
