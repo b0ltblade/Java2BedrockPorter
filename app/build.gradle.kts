@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 28
-        versionName = "0.2.27" // grass side/carried texture, native recipe-book red cell and splash JSON fixes
+        versionName = "0.2.27" // corrected grass atlas, native recipe-book red cell and splash JSON
     }
     buildFeatures { compose = true }
     compileOptions {
