@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 29
-        versionName = "0.2.28" // grass overlay/carried textures, native recipe red image, creative scroller metadata
+        versionCode = 32
+        versionName = "0.2.31" // restore 0.2.28 grass tinting; isolate carried-top pre-tint
     }
     buildFeatures { compose = true }
     compileOptions {
