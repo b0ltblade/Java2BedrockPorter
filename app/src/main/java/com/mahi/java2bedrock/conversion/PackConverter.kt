@@ -1158,8 +1158,10 @@ object PackConverter {
                 if (tabs.width >= 244 && tabs.height >= 15) {
                     val scroller = Bitmap.createBitmap(tabs, 232, 0, 12, 15)
                     bedrock["textures/gui/newgui/creative_scroller.png"] = encodePng(scroller)
+                    bedrock["textures/gui/newgui/creative_scroller.json"] =
+                        """{"nineslice_size":[1,7,1,7],"base_size":[12,15]}""".toByteArray(Charsets.UTF_8)
                     scroller.recycle()
-                    count++
+                    count += 2
                 }
                 tabs.recycle()
             }
@@ -2006,36 +2008,28 @@ object PackConverter {
                 json.remove("furnace_filter_off_icon")
                 json.remove("furnace_filter_on_icon")
 
-                // Recipe-book result cells use the native Bedrock red recipe-book texture
-                // for background state 5. This follows vanilla's cell_image_recipe_default_red
-                // control directly; no tint texture, recolouring, or custom PNG is involved.
-                json.put("recipe_book_cell_images", JSONObject()
-                    .put("type", "panel")
-                    .put("controls", JSONArray()
-                        .put(JSONObject().put("native_recipe_background@crafting.recipe_container_cell_images",
-                            JSONObject().put("layer", 1)))
-                        .put(JSONObject().put("native_red_recipe_background@crafting.cell_image_recipe_default_red",
-                            JSONObject().put("layer", 2)))))
-
-                fun patchRecipeBookCellImages(value: Any?) {
+                // Replace the reference pack's red overlay tint with the native Bedrock
+                // red recipe-book image. Preserve alpha (0.4) so its intended translucency
+                // remains unchanged; remove only the tint/recolour operation.
+                fun patchUncraftableRecipeTint(value: Any?) {
                     if (value is JSONObject) {
                         val keys = mutableListOf<String>()
                         val iterator = value.keys()
                         while (iterator.hasNext()) keys += iterator.next()
                         for (key in keys) {
                             val child = value.opt(key)
-                            if (key == "$" + "background_images" && child is String &&
-                                child.endsWith(".recipe_container_cell_images")) {
-                                value.put(key, "b0ltblade.recipe_book_cell_images")
+                            if (key == "uncraftable_tint" && child is JSONObject) {
+                                child.put("texture", "textures/ui/recipe_book_red_button")
+                                child.remove("color")
                             } else {
-                                patchRecipeBookCellImages(child)
+                                patchUncraftableRecipeTint(child)
                             }
                         }
                     } else if (value is JSONArray) {
-                        for (i in 0 until value.length()) patchRecipeBookCellImages(value.opt(i))
+                        for (i in 0 until value.length()) patchUncraftableRecipeTint(value.opt(i))
                     }
                 }
-                patchRecipeBookCellImages(json)
+                patchUncraftableRecipeTint(json)
 
                 // Inventory and crafting recipe tabs use the native search-field treatment
                 // that fixed the furnace search bar. Their custom search/toggle textures
@@ -2206,7 +2200,7 @@ object PackConverter {
             "textures/gui/newgui/fallback_output_slot.json" to """{"nineslice_size":2,"base_size":[26,26]}""",
             "textures/gui/newgui/creative_panel.json" to """{"nineslice_size":4,"base_size":[9,9]}""",
             "textures/gui/newgui/creative_track.json" to """{"nineslice_size":1,"base_size":[14,112]}""",
-            "textures/gui/newgui/creative_scroller.json" to """{"nineslice_size":[1,7,1,7],"base_size":[12,15]}"""
+            
         )
         var added = 0
         for ((path, jsonText) in metadata) {
