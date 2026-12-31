@@ -2,6 +2,7 @@ package com.mahi.java2bedrock
 
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -16,15 +17,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,23 +58,35 @@ class MainActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun PorterScreen() {
         val scope = rememberCoroutineScope()
+        val preferences = remember { getSharedPreferences("porter_settings", MODE_PRIVATE) }
         var sourceUri by remember { mutableStateOf<Uri?>(null) }
         var sourceLabel by remember { mutableStateOf("No Java pack selected") }
-        var packName by remember { mutableStateOf("Converted Java Pack") }
+        var javaPackName by remember { mutableStateOf("Java Resource Pack") }
         var busy by remember { mutableStateOf(false) }
         var status by remember { mutableStateOf("Choose a Java Edition resource-pack ZIP to begin.") }
         var details by remember { mutableStateOf<List<String>>(emptyList()) }
         var resultSummary by remember { mutableStateOf("") }
+        var screen by remember { mutableStateOf("home") }
+        var skyMode by remember { mutableStateOf(preferences.getString("sky_mode", "both") ?: "both") }
+        var skyPromptType by remember { mutableStateOf("") }
+        var detectedSky by remember { mutableStateOf(PackConverter.SkyAvailability(false, false)) }
+        var activeSkyChoice by remember { mutableStateOf("both") }
+        var promptMessage by remember { mutableStateOf("") }
 
         val openPack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
                 sourceUri = uri
-                sourceLabel = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected ZIP pack"
+                val displayName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                } ?: Uri.decode(uri.lastPathSegment ?: "Java Resource Pack").substringAfterLast(':')
+                sourceLabel = displayName
+                javaPackName = displayName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { "Java Resource Pack" }
                 status = "Pack selected. Ready to convert."
                 details = emptyList()
                 resultSummary = ""
             }
         }
+
         val savePack = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { outputUri ->
             val inputUri = sourceUri
             if (outputUri != null && inputUri != null) {
@@ -80,16 +100,72 @@ class MainActivity : ComponentActivity() {
                             input.use { source -> output.use { destination ->
                                 val guiBase = assets.open("gui.png").use { it.readBytes() }
                                 val portingUi = assets.open("Porting_resources.zip").use { it.readBytes() }
-                                PackConverter.convert(source, destination, packName, guiBase, portingUi)
+                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice)
                             } }
                         }
-                        resultSummary = "${result.convertedTextures} textures · ${result.convertedFonts} font images · ${result.convertedSkyFaces} sky faces · ${result.convertedArmorTextures} wearable armor textures · ${result.convertedUiAtlases} GUI atlases · ${result.convertedUiAssets} UI assets · ${result.convertedSounds} sounds · ${result.convertedLanguages} language files · ${result.convertedMiscAssets} misc assets · Java format ${result.sourceVersion}"
+                        resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " wearable armor textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
                         details = result.warnings
                         status = "Conversion finished. Your .mcpack is ready to import into Minecraft."
                     } catch (e: Exception) {
-                        status = "Conversion failed [${e.javaClass.simpleName}]: ${e.message ?: e.toString()}"
-                        details = e.stackTrace.take(12).map { "at $it" }
+                        status = "Conversion failed [" + e.javaClass.simpleName + "]: " + (e.message ?: e.toString())
+                        details = e.stackTrace.take(12).map { "at " + it }
                     } finally { busy = false }
+                }
+            }
+        }
+
+        fun launchSave(choice: String) {
+            activeSkyChoice = choice
+            val fileName = javaPackName
+                .replace(Regex("§."), "")
+                .replace(Regex("[^\\p{L}\\p{N} _-]"), "")
+                .trim()
+                .replace(Regex("\\s+"), "_")
+                .ifBlank { "Java_Resource_Pack" }
+            skyPromptType = ""
+            savePack.launch(fileName + ".mcpack")
+        }
+
+        fun beginConversion() {
+            val uri = sourceUri ?: return
+            scope.launch {
+                busy = true
+                status = "Checking Java sky textures…"
+                try {
+                    val availability = withContext(Dispatchers.IO) {
+                        val input = contentResolver.openInputStream(uri) ?: error("Unable to read selected file.")
+                        input.use { PackConverter.detectSkyAvailability(it) }
+                    }
+                    detectedSky = availability
+                    val anySky = availability.day || availability.night
+                    if (!anySky) {
+                        launchSave("none")
+                    } else if (skyMode == "ask") {
+                        if (availability.day && availability.night) {
+                            promptMessage = "Multiple skies detected. Which sky would you like to port?"
+                            skyPromptType = "choose"
+                        } else {
+                            val only = if (availability.day) "Day" else "Night"
+                            promptMessage = "Only " + only + " sky detected. Do you want to port it?"
+                            skyPromptType = "yesno"
+                            activeSkyChoice = if (availability.day) "day" else "night"
+                        }
+                    } else if (skyMode == "day" && !availability.day && availability.night) {
+                        promptMessage = "Only Night sky detected. Do you want to port it instead?"
+                        activeSkyChoice = "night"
+                        skyPromptType = "yesno"
+                    } else if (skyMode == "night" && !availability.night && availability.day) {
+                        promptMessage = "Only Day sky detected. Do you want to port it instead?"
+                        activeSkyChoice = "day"
+                        skyPromptType = "yesno"
+                    } else {
+                        launchSave(skyMode)
+                    }
+                } catch (e: Exception) {
+                    status = "Could not inspect Java sky files: " + (e.message ?: e.toString())
+                    busy = false
+                } finally {
+                    busy = false
                 }
             }
         }
@@ -105,50 +181,117 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("JAVA2BEDROCK", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                        Text("Resource Pack Porter", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        if (screen == "home") {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                                Text("JAVA2BEDROCK", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                Text("Resource Pack Porter", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                            }
+                            IconButton(onClick = { screen = "settings" }, enabled = !busy) {
+                                Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        } else {
+                            IconButton(onClick = { screen = if (screen == "customization") "settings" else "home" }) {
+                                Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+                            }
+                            Text(if (screen == "settings") "Settings" else "Customization", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(1.dp))
+                        }
+                    }
+
+                    if (screen == "home") {
                         Text("Convert Java texture packs into Bedrock .mcpack files.", color = MaterialTheme.colorScheme.secondary)
-                    }
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("SOURCE PACK", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text(sourceLabel)
-                            OutlinedButton(onClick = { openPack.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
-                                Text("Choose Java ZIP")
-                            }
-                            OutlinedTextField(value = packName, onValueChange = { packName = it }, label = { Text("Bedrock pack name") }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = !busy)
-                            Button(
-                                onClick = { savePack.launch("${packName.trim().ifBlank { "Converted_Pack" }.replace(Regex("[^A-Za-z0-9_-]"), "_")}.mcpack") },
-                                modifier = Modifier.fillMaxWidth(), enabled = sourceUri != null && !busy
-                            ) { Text("Convert to .MCPACK") }
-                        }
-                    }
-                    if (busy) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator()
-                        Text("Working locally on your device…")
-                    }
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("CONVERSION STATUS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text(status)
-                            if (resultSummary.isNotBlank()) Text(resultSummary, fontWeight = FontWeight.SemiBold)
-                            details.forEach { warning ->
-                                Text("• $warning", color = Color(0xFFFFD28A), style = MaterialTheme.typography.bodySmall)
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("SOURCE PACK", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text(sourceLabel)
+                                OutlinedButton(onClick = { openPack.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                                    Text("Choose Java ZIP")
+                                }
+                                Text("Bedrock pack name and description will be taken from the Java pack.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                Button(onClick = { beginConversion() }, modifier = Modifier.fillMaxWidth(), enabled = sourceUri != null && !busy) {
+                                    Text("Convert to .MCPACK")
+                                }
                             }
                         }
-                    }
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("CURRENT ENGINE LIMITATIONS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            Text("Current support: common PNG textures, legacy texture-name fixes (fire, chest, painting and GUI widgets), Java PNG font atlases copied into Bedrock font/, block-destruction textures, MCPatcher colormaps, title panorama images, OGG sounds with basic sound definitions, and Java JSON language files converted to Bedrock .lang. Additional MCPatcher sky layers and schedules, some advanced Bedrock UI screen templates and button mappings, font-provider definitions, models, blockstates, shaders, OptiFine/CIT and animation metadata are not converted yet.", style = MaterialTheme.typography.bodySmall)
-                            Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                        if (busy) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator()
+                            Text("Working locally on your device…")
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("CONVERSION STATUS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text(status)
+                                if (resultSummary.isNotBlank()) Text(resultSummary, fontWeight = FontWeight.SemiBold)
+                                details.forEach { warning ->
+                                    Text("• " + warning, color = Color(0xFFFFD28A), style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("CURRENT ENGINE LIMITATIONS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text("Current sky support converts recognized cloud* day skies and starfield* night skies to Bedrock cubemaps. OptiFine sky schedules, multiple timed layers, blending, rotation and weather conditions are not converted yet.", style = MaterialTheme.typography.bodySmall)
+                                Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                        Text("Java2Bedrock Porter · Development build 0.2.35", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                    } else if (screen == "settings") {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("CUSTOMIZATION", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text("Customize your ports.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                OutlinedButton(onClick = { screen = "customization" }, modifier = Modifier.fillMaxWidth()) {
+                                    Text("Customization")
+                                }
+                            }
+                        }
+                    } else {
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text("SKY CONVERSION", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                Text("What skies to port", fontWeight = FontWeight.SemiBold)
+                                Text("Choose which Java sky should be converted into Bedrock cubemaps.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                val options = listOf("day" to "Day sky", "night" to "Night sky", "both" to "Both", "ask" to "Ask every time")
+                                options.forEach { (value, label) ->
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(selected = skyMode == value, onClick = {
+                                            skyMode = value
+                                            preferences.edit().putString("sky_mode", value).apply()
+                                        })
+                                        Text(label)
+                                    }
+                                }
+                            }
                         }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Text("Java2Bedrock Porter · Development build 0.2.5", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                 }
             }
+        }
+
+        if (skyPromptType.isNotEmpty()) {
+            val choose = skyPromptType == "choose"
+            AlertDialog(
+                onDismissRequest = { skyPromptType = "" },
+                title = { Text(if (choose) "Choose sky to port" else "Sky detected") },
+                text = { Text(promptMessage) },
+                confirmButton = {
+                    if (choose) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { launchSave("day") }, enabled = detectedSky.day) { Text("Day") }
+                            TextButton(onClick = { launchSave("night") }, enabled = detectedSky.night) { Text("Night") }
+                            TextButton(onClick = { launchSave("both") }, enabled = detectedSky.day && detectedSky.night) { Text("Both") }
+                        }
+                    } else {
+                        TextButton(onClick = { launchSave(activeSkyChoice) }) { Text("Yes") }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        if (choose) skyPromptType = "" else launchSave("none")
+                    }) { Text(if (choose) "Cancel" else "No") }
+                }
+            )
         }
     }
 }
