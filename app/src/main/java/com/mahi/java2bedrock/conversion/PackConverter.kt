@@ -453,7 +453,7 @@ object PackConverter {
             textureData.put("grass_carried", JSONObject().put("textures", "textures/blocks/grass_side_carried"))
         }
         if (topBytes != null) {
-            textureData.put("grass_carried_top", JSONObject().put("textures", "textures/blocks/grass_carried"))
+            textureData.put("grass_carried_top", JSONObject().put("textures", "textures/blocks/grass_carried_top"))
         }
         if (textureData.length() > 0) {
             val terrainJson = runCatching {
