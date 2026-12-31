@@ -341,42 +341,10 @@ object PackConverter {
             return output
         }
 
-        // Bedrock renders a carried grass block as a pre-tinted item texture,
-        // not as a live biome-colormap tint. Java item tint uses the grass colormap
-        // at the fixed item sample (temperature=0.5, downfall=1.0).
-        // If the pack supplies grass.png, sample that point; otherwise use the
-        // vanilla Bedrock carried-grass tint (#79C05A), matching the reference output.
-        val grassTint = run {
-            val colormapBytes = files["${root}assets/minecraft/textures/colormap/grass.png"]
-            if (colormapBytes != null) {
-                val options = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inScaled = false
-                }
-                val colormap = BitmapFactory.decodeByteArray(colormapBytes, 0, colormapBytes.size, options)
-                if (colormap != null && colormap.width > 0 && colormap.height > 0) {
-                    val temperature = 0.5f
-                    val downfall = 1.0f
-                    val x = ((1.0f - temperature) * (colormap.width - 1)).toInt()
-                        .coerceIn(0, colormap.width - 1)
-                    val y = ((1.0f - temperature * downfall) * (colormap.height - 1)).toInt()
-                        .coerceIn(0, colormap.height - 1)
-                    val color = colormap.getPixel(x, y)
-                    colormap.recycle()
-                    intArrayOf(
-                        android.graphics.Color.red(color),
-                        android.graphics.Color.green(color),
-                        android.graphics.Color.blue(color)
-                    )
-                } else {
-                    colormap?.recycle()
-                    warnings += "The Java grass colormap could not be decoded; vanilla Bedrock carried-grass tint was used."
-                    intArrayOf(0x79, 0xC0, 0x5A)
-                }
-            } else {
-                intArrayOf(0x79, 0xC0, 0x5A)
-            }
-        }
+        // Bedrock's vanilla carried grass uses a fixed pre-tint (#79C05A).
+        // Always use this vanilla tint for the held top, regardless of any Java
+        // pack colormap; the placed block keeps Bedrock's normal biome tint path.
+        val grassTint = intArrayOf(0x79, 0xC0, 0x5A)
         fun tintGray(gray: Int): Int =
             (255 shl 24) or
                 ((gray * grassTint[0] + 127) / 255 shl 16) or
