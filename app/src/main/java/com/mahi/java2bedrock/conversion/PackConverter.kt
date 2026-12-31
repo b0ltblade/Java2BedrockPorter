@@ -2156,7 +2156,13 @@ object PackConverter {
                 }
                 is JSONArray -> {
                     for (i in value.length() - 1 downTo 0) {
-                        if (stripTintControls(value.opt(i))) changed = true
+                        val child = value.opt(i)
+                        if (isTintTexture(child)) {
+                            value.remove(i)
+                            changed = true
+                        } else if (stripTintControls(child)) {
+                            changed = true
+                        }
                     }
                 }
             }
