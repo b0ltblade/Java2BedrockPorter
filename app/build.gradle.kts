@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 26
-        versionName = "0.2.25" // b0ltblade UI namespace + container_screens compatibility
+        versionCode = 27
+        versionName = "0.2.26" // grass, splashes and crafting recipe UI compatibility
     }
     buildFeatures { compose = true }
     compileOptions {
