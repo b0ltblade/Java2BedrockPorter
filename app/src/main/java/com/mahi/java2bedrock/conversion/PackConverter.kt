@@ -246,6 +246,10 @@ object PackConverter {
                 warnings += "Texture path collision at $target; the first file was kept."
             } else {
                 converted++
+                // Keep Java's original arrow.png and also emit Bedrock's plural entity texture path.
+                if (namespace == "minecraft" && bedrockCategory == "entity" && targetTail == "arrow.png") {
+                    bedrock.putIfAbsent("textures/entity/arrows.png", bytes.copyOf())
+                }
                 // Bedrock consumes block-destruction stages from environment.
                 if (namespace == "minecraft" && bedrockCategory == "blocks" &&
                     targetTail.matches(Regex("destroy_stage_[0-9]+\\.png"))) {
