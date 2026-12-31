@@ -557,7 +557,7 @@ object PackConverter {
     }
     private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         if (archiveBytes == null) {
-            warnings += "Porting stuff.zip was not bundled; Bedrock UI definitions and support assets were not copied."
+            warnings += "Porting resources ZIP was not bundled; Bedrock UI definitions and support assets were not copied."
             return 0
         }
         var copied = 0
@@ -573,7 +573,7 @@ object PackConverter {
                         !path.startsWith("__MACOSX/")) {
                         val bytes = zip.readBytesBounded(MAX_UNCOMPRESSED - total)
                         total += bytes.size
-                        if (total > MAX_UNCOMPRESSED) error("Porting stuff.zip exceeds the 256 MB extraction safety limit.")
+                        if (total > MAX_UNCOMPRESSED) error("Porting resources ZIP exceeds the 256 MB extraction safety limit.")
                         if (bedrock.putIfAbsent(path, bytes) == null) copied++
                     }
                 }
@@ -581,7 +581,7 @@ object PackConverter {
                 entry = zip.nextEntry
             }
         }
-        if (copied == 0) warnings += "Porting stuff.zip was present but contained no usable UI support files."
+        if (copied == 0) warnings += "Porting resources ZIP was present but contained no usable UI support files."
         return copied
     }
 
