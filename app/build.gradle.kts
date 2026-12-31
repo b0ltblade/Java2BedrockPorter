@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 33
-        versionName = "0.2.32" // 0.2.28 grass tint behavior on 0.2.29 recipe-red base
+        versionCode = 34
+        versionName = "0.2.33" // fix grass compatibility conversion count compilation
     }
     buildFeatures { compose = true }
     compileOptions {
