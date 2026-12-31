@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 34
-        versionName = "0.2.33" // fix grass compatibility conversion count compilation
+        versionCode = 35
+        versionName = "0.2.34" // Swim Porter-style grass side conversion
     }
     buildFeatures { compose = true }
     compileOptions {
