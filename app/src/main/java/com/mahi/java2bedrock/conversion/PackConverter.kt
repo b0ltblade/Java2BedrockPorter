@@ -85,6 +85,7 @@ object PackConverter {
 
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
+        val grassCompatibilityCount = applyGrassTextureCompatibility(files, root, bedrock, warnings)
         val flipbookAnimationCount = convertFlipbookAnimations(files, root, bedrock, warnings)
         val fireAtlasCount = createFireAtlas(bedrock)
         val particleAtlasFixCount = convertParticleAtlas(files, root, bedrock, warnings)
@@ -99,6 +100,7 @@ object PackConverter {
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         applyContainerFamilyAliases(bedrock)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        val splashCount = convertSplashes(files, root, bedrock, warnings)
         applyFurnaceFamilyScreenAliases(bedrock)
         val aliasedPackUiCount = aliasPackUiTextures(files, root, bedrock)
         val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
@@ -146,6 +148,8 @@ object PackConverter {
             appendLine("Java2Bedrock Porter 0.2.0")
             appendLine("Source pack format: $sourceVersion")
             appendLine("Converted PNG textures: $textureCount")
+            appendLine("Grass-block texture compatibility aliases/composites: $grassCompatibilityCount")
+            appendLine("Java splash texts added to Bedrock splashes.json: $splashCount")
             appendLine("Converted Java block animations to Bedrock flipbooks: $flipbookAnimationCount")
             appendLine("Copied fire_1 to textures/flame_atlas.png: $fireAtlasCount")
             appendLine("Generated Bedrock bed color textures: $bedTextureCount")
@@ -260,6 +264,85 @@ object PackConverter {
             }
         }
         return converted
+    }
+
+    /**
+     * Normalizes legacy and modern Java grass-block texture names to Bedrock's
+     * terrain texture names. Java side overlays are retained as an alpha mask:
+     * Bedrock's grass overlay tint must affect the grass band, not the dirt.
+     */
+    private fun applyGrassTextureCompatibility(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        fun source(vararg names: String): ByteArray? {
+            for (name in names) {
+                val path = "${root}assets/minecraft/textures/blocks/$name"
+                val legacyPath = "${root}assets/minecraft/textures/block/$name"
+                files[path]?.let { return it }
+                files[legacyPath]?.let { return it }
+            }
+            return null
+        }
+
+        var count = 0
+        fun alias(bytes: ByteArray?, target: String) {
+            if (bytes != null) {
+                bedrock["textures/blocks/$target"] = bytes
+                count++
+            }
+        }
+
+        alias(source("grass_block_top.png", "grass_top.png"), "grass_top.png")
+
+        val sideBytes = source("grass_block_side.png", "grass_side.png")
+        val overlayBytes = source("grass_block_side_overlay.png", "grass_side_overlay.png")
+        if (sideBytes != null && overlayBytes != null) {
+            val base = BitmapFactory.decodeByteArray(sideBytes, 0, sideBytes.size)
+            val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
+            if (base != null && overlay != null && base.width == overlay.width && base.height == overlay.height) {
+                val basePixels = IntArray(base.width * base.height)
+                val overlayPixels = IntArray(overlay.width * overlay.height)
+                val resultPixels = IntArray(base.width * base.height)
+                base.getPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
+                overlay.getPixels(overlayPixels, 0, overlay.width, 0, 0, overlay.width, overlay.height)
+                for (i in resultPixels.indices) {
+                    val foreground = overlayPixels[i]
+                    val background = basePixels[i]
+                    val alpha = android.graphics.Color.alpha(foreground)
+                    val inverse = 255 - alpha
+                    val red = (android.graphics.Color.red(foreground) * alpha +
+                        android.graphics.Color.red(background) * inverse) / 255
+                    val green = (android.graphics.Color.green(foreground) * alpha +
+                        android.graphics.Color.green(background) * inverse) / 255
+                    val blue = (android.graphics.Color.blue(foreground) * alpha +
+                        android.graphics.Color.blue(background) * inverse) / 255
+                    // Preserve the overlay alpha separately from the composite RGB.
+                    // Bedrock uses this alpha mask for overlay_color biome tinting.
+                    resultPixels[i] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+                }
+                val result = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+                result.setPixels(resultPixels, 0, base.width, 0, 0, base.width, base.height)
+                bedrock["textures/blocks/grass_side.png"] = encodePng(result)
+                result.recycle()
+                count++
+            } else {
+                alias(sideBytes, "grass_side.png")
+                warnings += "Grass side overlay dimensions did not match grass_side; the original side texture was kept without overlay composition."
+            }
+            base?.recycle()
+            overlay?.recycle()
+        } else {
+            alias(sideBytes, "grass_side.png")
+        }
+
+        alias(
+            source("grass_block_side_snowed.png", "grass_side_snowed.png", "grass_block_side_snow.png", "grass_side_snow.png"),
+            "grass_side_snowed.png"
+        )
+        return count
     }
 
     private data class JavaAnimationFrame(val index: Int, val duration: Int)
@@ -555,6 +638,60 @@ object PackConverter {
             0
         }
     }
+    /**
+     * Merges Java's plain-text splash lines into the bundled Bedrock splashes.json.
+     * Existing Bedrock entries and the canMerge setting are preserved.
+     */
+    private fun convertSplashes(
+        files: Map<String, ByteArray>,
+        root: String,
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val javaBytes = files["${root}assets/minecraft/texts/splashes.txt"]
+            ?: files.entries.firstOrNull { it.key.startsWith("${root}assets/") && it.key.endsWith("/texts/splashes.txt") }?.value
+            ?: return 0
+        val javaLines = javaBytes.toString(Charsets.UTF_8)
+            .removePrefix("\uFEFF")
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        if (javaLines.isEmpty()) return 0
+
+        val splashPath = when {
+            bedrock.containsKey("splashes.json") -> "splashes.json"
+            bedrock.containsKey("texts/splashes.json") -> "texts/splashes.json"
+            else -> {
+                warnings += "Java splashes.txt was found, but the bundled Porting_resources.zip has no splashes.json to merge into."
+                return 0
+            }
+        }
+        val json = runCatching { JSONObject(bedrock.getValue(splashPath).toString(Charsets.UTF_8)) }.getOrNull()
+        if (json == null) {
+            warnings += "The bundled $splashPath could not be parsed; Java splash texts were not added."
+            return 0
+        }
+        val entries = json.optJSONArray("splashes") ?: JSONArray()
+        val known = linkedSetOf<String>()
+        for (i in 0 until entries.length()) {
+            val value = entries.optString(i, "")
+            if (value.isNotBlank()) known += value
+        }
+        var added = 0
+        for (line in javaLines) {
+            if (known.add(line)) {
+                entries.put(line)
+                added++
+            }
+        }
+        json.put("splashes", entries)
+        json.put("canMerge", true)
+        bedrock[splashPath] = json.toString(2).toByteArray(Charsets.UTF_8)
+        return added
+    }
+
     private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         if (archiveBytes == null) {
             warnings += "Porting resources ZIP was not bundled; Bedrock UI definitions and support assets were not copied."
@@ -1757,6 +1894,36 @@ object PackConverter {
                 json.remove("furnace_filter_toggle_holder")
                 json.remove("furnace_filter_off_icon")
                 json.remove("furnace_filter_on_icon")
+
+                // Crafting recipe-book item cells also need the red default recipe background.
+                // This mirrors Bedrock's native cell_image_recipe_default_red binding (background = 5),
+                // while retaining the existing crafting cell renderer underneath.
+                json.put("crafting_recipe_cell_images", JSONObject()
+                    .put("type", "panel")
+                    .put("controls", JSONArray()
+                        .put(JSONObject().put("engine_cell@crafting.crafting_container_cell_images",
+                            JSONObject().put("layer", 1)))
+                        .put(JSONObject().put("recipe_red@crafting.cell_image_recipe_default_red",
+                            JSONObject().put("layer", 2)))))
+
+                fun patchCraftingRecipeCellImages(value: Any?) {
+                    if (value is JSONObject) {
+                        val keys = mutableListOf<String>()
+                        val iterator = value.keys()
+                        while (iterator.hasNext()) keys += iterator.next()
+                        for (key in keys) {
+                            val child = value.opt(key)
+                            if (child is String && child == "crafting.crafting_container_cell_images") {
+                                value.put(key, "b0ltblade.crafting_recipe_cell_images")
+                            } else {
+                                patchCraftingRecipeCellImages(child)
+                            }
+                        }
+                    } else if (value is JSONArray) {
+                        for (i in 0 until value.length()) patchCraftingRecipeCellImages(value.opt(i))
+                    }
+                }
+                patchCraftingRecipeCellImages(json)
 
                 // Inventory and crafting recipe tabs use the native search-field treatment
                 // that fixed the furnace search bar. Their custom search/toggle textures
