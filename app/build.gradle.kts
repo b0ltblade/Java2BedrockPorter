@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "0.2.29" // colormap-aware carried grass top and native crafting recipe red control
+        versionCode = 31
+        versionName = "0.2.30" // fixed vanilla Bedrock tint for carried grass top
     }
     buildFeatures { compose = true }
     compileOptions {
