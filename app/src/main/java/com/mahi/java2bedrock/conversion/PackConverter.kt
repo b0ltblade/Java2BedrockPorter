@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both"): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -119,7 +119,8 @@ object PackConverter {
         val fontCount = convertFonts(files, root, bedrock, warnings)
         val miscCount = convertMiscAssets(files, root, bedrock, warnings)
         val titleLogoCount = convertTitleLogo(files, root, bedrock, warnings)
-        val skyFaceCount = convertSky(files, root, bedrock, warnings)
+        val manifestSubpacks = JSONArray()
+        val skyFaceCount = convertSky(files, root, bedrock, warnings, skySelection, manifestSubpacks)
         val soundResult = convertSounds(files, root, bedrock, warnings)
         val languageCount = convertLanguages(files, root, bedrock, warnings)
 
@@ -143,7 +144,7 @@ object PackConverter {
         }
 
         val packName = requestedName.trim().ifBlank { "Converted Java Pack" }.take(64)
-        bedrock["manifest.json"] = createManifest(packName, sourceVersion).toByteArray(Charsets.UTF_8)
+        bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
         bedrock["conversion_report.txt"] = buildString {
             appendLine("Java2Bedrock Porter 0.2.0")
             appendLine("Source pack format: $sourceVersion")
@@ -3276,71 +3277,128 @@ object PackConverter {
      * Porter's BuildCubemap algorithm. It intentionally chooses one primary
      * sky image; timed overlays/blending rules need a separate Bedrock design.
      */
+    data class SkyAvailability(val day: Boolean, val night: Boolean)
+
+    /** Scans recognized OptiFine/MCPatcher sky paths without extracting image data. */
+    fun detectSkyAvailability(input: InputStream): SkyAvailability {
+        val paths = linkedSetOf<String>()
+        ZipInputStream(input).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) paths += entry.name.replace('\\', '/')
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        val worldSkyPngs = paths.filter { path ->
+            path.endsWith(".png", true) &&
+                ("/assets/minecraft/mcpatcher/sky/world0/" in path ||
+                 "/assets/minecraft/optifine/sky/world0/" in path ||
+                 path.startsWith("assets/minecraft/mcpatcher/sky/world0/") ||
+                 path.startsWith("assets/minecraft/optifine/sky/world0/"))
+        }
+        return SkyAvailability(
+            day = worldSkyPngs.any { it.substringAfterLast('/').substringBeforeLast('.').startsWith("cloud", true) },
+            night = worldSkyPngs.any { it.substringAfterLast('/').substringBeforeLast('.').startsWith("starfield", true) }
+        )
+    }
+
+    /**
+     * Converts Swim-style 3x2 sky crosses. cloud* is day and starfield* is night.
+     * Other PNG names remain unclassified. Both phases use Bedrock subpacks.
+     */
     private fun convertSky(
         files: Map<String, ByteArray>,
         root: String,
         bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>
+        warnings: MutableSet<String>,
+        selection: String,
+        manifestSubpacks: JSONArray
     ): Int {
-        val skyPrefix = "${root}assets/minecraft/mcpatcher/sky/world0/"
-        val candidates = listOf("cloud1.png", "cloud2.png", "starfield03.png", "starfield.png", "skybox.png", "skybox2.png")
-        val selectedName = candidates.firstOrNull { files.containsKey(skyPrefix + it) }
-        if (selectedName == null) {
-            if (files.keys.any { it.startsWith("${root}assets/minecraft/mcpatcher/sky/") }) {
-                warnings += "MCPatcher sky assets were detected, but no recognized primary 3x2 sky image was found."
-            }
-            return 0
-        }
-        val bytes = files[skyPrefix + selectedName] ?: return 0
-        val bitmapOptions = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }
-        val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bitmapOptions)
-        if (source == null) {
-            warnings += "Could not decode MCPatcher sky image '$selectedName'; cubemap generation was skipped."
-            return 0
-        }
-        val faceWidth = source.width / 3
-        val faceHeight = source.height / 2
-        if (faceWidth <= 0 || faceHeight <= 0 || faceWidth != faceHeight ||
-            source.width != faceWidth * 3 || source.height != faceHeight * 2) {
-            source.recycle()
-            warnings += "MCPatcher sky image '$selectedName' is not a supported 3x2 square-face cubemap cross."
-            return 0
-        }
-
-        val x = faceWidth
-        val y = faceHeight
-        val rects = arrayOf(
-            intArrayOf(y * 2, 0, y * 2 + x, y),
-            intArrayOf(0, y, x, y * 2),
-            intArrayOf(x, y, x * 2, y * 2),
-            intArrayOf(y * 2, y, y * 2 + x, y * 2),
-            intArrayOf(x, 0, x * 2, y),
-            intArrayOf(0, 0, x, y)
+        val prefixes = listOf(
+            root + "assets/minecraft/optifine/sky/world0/",
+            root + "assets/minecraft/mcpatcher/sky/world0/"
         )
-        var written = 0
-        for (i in 0 until 6) {
-            val r = rects[i]
-            var face = Bitmap.createBitmap(source, r[0], r[1], r[2] - r[0], r[3] - r[1])
-            if (i >= 4) {
-                val flip = Matrix().apply { postScale(-1f, -1f) }
-                val flipped = Bitmap.createBitmap(face, 0, 0, face.width, face.height, flip, false)
-                if (flipped !== face) face.recycle()
-                face = flipped
-            }
-            val output = ByteArrayOutputStream()
-            val ok = face.compress(Bitmap.CompressFormat.PNG, 100, output)
-            face.recycle()
-            if (!ok) {
-                source.recycle()
-                warnings += "Could not encode generated sky cubemap face $i."
-                return written
-            }
-            bedrock["textures/environment/overworld_cubemap/cubemap_$i.png"] = output.toByteArray()
-            written++
+        val skyFiles = files.keys.filter { path ->
+            prefixes.any { path.startsWith(it) } && path.endsWith(".png", true)
         }
-        source.recycle()
-        if (files.keys.any { it.startsWith(skyPrefix) && it.endsWith(".properties", true) }) {
-            warnings += "Generated six cubemap faces from '$selectedName'. Additional MCPatcher sky layers, time schedules, rotation and blend modes are not yet represented in Bedrock."
+        if (skyFiles.isEmpty()) return 0
+        fun kind(path: String): String? {
+            val name = path.substringAfterLast('/').substringBeforeLast('.')
+            return when {
+                name.startsWith("cloud", true) -> "day"
+                name.startsWith("starfield", true) -> "night"
+                else -> null
+            }
+        }
+        val dayFiles = skyFiles.filter { kind(it) == "day" }.sorted()
+        val nightFiles = skyFiles.filter { kind(it) == "night" }.sorted()
+        val unknown = skyFiles.filter { kind(it) == null }
+        if (unknown.isNotEmpty()) warnings += "Unclassified sky images were found (" + unknown.map { it.substringAfterLast('/') }.joinToString() + "); only cloud* (day) and starfield* (night) images are selected."
+        if (dayFiles.size > 1 || nightFiles.size > 1) warnings += "Multiple images were found for one sky phase. The first filename in sorted order is used; OptiFine layer scheduling and blending are not implemented yet."
+        val chosen = mutableListOf<Pair<String, String>>()
+        if ((selection == "day" || selection == "both") && dayFiles.isNotEmpty()) chosen += "day" to dayFiles.first()
+        if ((selection == "night" || selection == "both") && nightFiles.isNotEmpty()) chosen += "night" to nightFiles.first()
+        if (chosen.isEmpty()) {
+            if (unknown.isNotEmpty() && dayFiles.isEmpty() && nightFiles.isEmpty()) warnings += "Sky PNGs were detected, but none matched the day/night filename rules."
+            return 0
+        }
+        val useSubpacks = chosen.size == 2
+        if (useSubpacks) {
+            manifestSubpacks.put(JSONObject().put("folder_name", "DaySky").put("name", "Day Sky").put("memory_tier", 0))
+            manifestSubpacks.put(JSONObject().put("folder_name", "NightSky").put("name", "Night Sky").put("memory_tier", 1))
+        }
+        var written = 0
+        for ((phase, path) in chosen) {
+            val bytes = files[path] ?: continue
+            val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }
+            val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            if (source == null) {
+                warnings += "Could not decode sky image '" + path.substringAfterLast('/') + "'; cubemap generation was skipped."
+                continue
+            }
+            val faceWidth = source.width / 3
+            val faceHeight = source.height / 2
+            if (faceWidth <= 0 || faceHeight <= 0 || faceWidth != faceHeight ||
+                source.width != faceWidth * 3 || source.height != faceHeight * 2) {
+                source.recycle()
+                warnings += "Sky image '" + path.substringAfterLast('/') + "' is not a supported 3x2 square-face cubemap cross."
+                continue
+            }
+            val x = faceWidth
+            val y = faceHeight
+            val rects = arrayOf(
+                intArrayOf(y * 2, 0, y * 2 + x, y),
+                intArrayOf(0, y, x, y * 2),
+                intArrayOf(x, y, x * 2, y * 2),
+                intArrayOf(y * 2, y, y * 2 + x, y * 2),
+                intArrayOf(x, 0, x * 2, y),
+                intArrayOf(0, 0, x, y)
+            )
+            for (i in 0 until 6) {
+                val r = rects[i]
+                var face = Bitmap.createBitmap(source, r[0], r[1], r[2] - r[0], r[3] - r[1])
+                if (i >= 4) {
+                    val flip = Matrix().apply { postScale(-1f, -1f) }
+                    val flipped = Bitmap.createBitmap(face, 0, 0, face.width, face.height, flip, false)
+                    if (flipped !== face) face.recycle()
+                    face = flipped
+                }
+                val output = ByteArrayOutputStream()
+                val ok = face.compress(Bitmap.CompressFormat.PNG, 100, output)
+                face.recycle()
+                if (!ok) {
+                    warnings += "Could not encode generated " + phase + " sky cubemap face " + i + "."
+                    continue
+                }
+                val folder = if (!useSubpacks) "" else if (phase == "day") "subpacks/DaySky/" else "subpacks/NightSky/"
+                bedrock[folder + "textures/environment/overworld_cubemap/cubemap_" + i + ".png"] = output.toByteArray()
+                written++
+            }
+            source.recycle()
+        }
+        if (files.keys.any { path -> prefixes.any { path.startsWith(it) } && path.endsWith(".properties", true) }) {
+            warnings += "OptiFine/MCPatcher sky properties were detected. Time schedules, layer blending, rotation and weather rules are not implemented in this release."
         }
         return written
     }
@@ -3533,8 +3591,19 @@ object PackConverter {
         }.getOrDefault("Unknown")
     }
 
-    private fun createManifest(name: String, sourceVersion: String): String {
-        val description = "Best-effort Java resource pack conversion (source pack format: $sourceVersion)"
+    private fun extractJavaDescription(meta: ByteArray?): String {
+        val value = runCatching {
+            if (meta == null) null else JSONObject(meta.toString(Charsets.UTF_8)).optJSONObject("pack")?.opt("description")
+        }.getOrNull()
+        val original = when (value) {
+            is String -> value
+            is JSONArray, is JSONObject -> value.toString()
+            else -> ""
+        }
+        return if (original.isEmpty()) "§ePorted By §b@B0ltBlade_" else original + "\n§ePorted By §b@B0ltBlade_"
+    }
+
+    private fun createManifest(name: String, sourceVersion: String, description: String, subpacks: JSONArray): String {
         return JSONObject().apply {
             put("format_version", 2)
             put("header", JSONObject().apply {
@@ -3550,6 +3619,7 @@ object PackConverter {
                 put("version", JSONArray(listOf(1, 0, 0)))
                 put("description", description)
             }))
+            if (subpacks.length() > 0) put("subpacks", subpacks)
         }.toString(2)
     }
 }
