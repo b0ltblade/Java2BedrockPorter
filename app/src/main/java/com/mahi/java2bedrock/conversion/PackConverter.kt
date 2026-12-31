@@ -660,14 +660,12 @@ object PackConverter {
             .toList()
         if (javaLines.isEmpty()) return 0
 
-        val splashPath = when {
-            bedrock.containsKey("splashes.json") -> "splashes.json"
-            bedrock.containsKey("texts/splashes.json") -> "texts/splashes.json"
-            else -> {
+        val splashPath = bedrock.keys.firstOrNull { it == "splashes.json" } 
+            ?: bedrock.keys.firstOrNull { it.endsWith("/splashes.json") }
+            ?: run {
                 warnings += "Java splashes.txt was found, but the bundled Porting_resources.zip has no splashes.json to merge into."
                 return 0
             }
-        }
         val json = runCatching { JSONObject(bedrock.getValue(splashPath).toString(Charsets.UTF_8)) }.getOrNull()
         if (json == null) {
             warnings += "The bundled $splashPath could not be parsed; Java splash texts were not added."
@@ -687,7 +685,7 @@ object PackConverter {
             }
         }
         json.put("splashes", entries)
-        json.put("canMerge", true)
+        if (!json.has("canMerge")) json.put("canMerge", true)
         bedrock[splashPath] = json.toString(2).toByteArray(Charsets.UTF_8)
         return added
     }
