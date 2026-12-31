@@ -277,6 +277,7 @@ object PackConverter {
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
     ): Int {
+        var count = 0
         fun source(vararg names: String): ByteArray? {
             for (name in names) {
                 val legacy = "${root}assets/minecraft/textures/blocks/$name"
