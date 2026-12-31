@@ -99,6 +99,7 @@ object PackConverter {
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         applyContainerFamilyAliases(bedrock)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        applyNativeCraftingUnavailableOverlay(bedrock, warnings)
         applyFurnaceFamilyScreenAliases(bedrock)
         val aliasedPackUiCount = aliasPackUiTextures(files, root, bedrock)
         val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
@@ -237,6 +238,11 @@ object PackConverter {
             if (bedrockCategory == "gui" && targetTail == "widgets.png") targetTail = "gui.png"
             if (bedrockCategory == "painting" && targetTail == "paintings_kristoffer_zetterstrand.png") targetTail = "kz.png"
             if (bedrockCategory == "entity" && targetTail == "chest/normal_double.png") targetTail = "chest/double_normal.png"
+            // Java 1.8.9 uses arrow.png; Bedrock's entity texture path is plural.
+            // Rename it directly so the output contains arrows.png, not an obsolete arrow.png alias.
+            if (namespace == "minecraft" && bedrockCategory == "entity" && targetTail == "arrow.png") {
+                targetTail = "arrows.png"
+            }
             val target = if (namespace == "minecraft") {
                 "textures/$bedrockCategory/$targetTail"
             } else {
@@ -1690,6 +1696,48 @@ object PackConverter {
 
     /** Bundles generic panel/slot art so absent Java container textures do not need a fallback ZIP. */
     /** Applies small layout corrections verified against the supplied reference pack. */
+    /**
+     * Restore the vanilla crafting recipe-cell texture binding.
+     * Bedrock supplies textures/ui/recipe_book_red_button for recipes that cannot
+     * currently be crafted; binding #container_item_background_texture to #texture
+     * lets the native red unavailable-state background render without custom tint assets.
+     */
+    private fun applyNativeCraftingUnavailableOverlay(
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val path = "ui/inventory_screen.json"
+        val bytes = bedrock[path] ?: run {
+            warnings += "Could not apply the native crafting unavailable-recipe overlay because ui/inventory_screen.json is missing."
+            return 0
+        }
+        val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: run {
+            warnings += "Could not apply the native crafting unavailable-recipe overlay because ui/inventory_screen.json is invalid JSON."
+            return 0
+        }
+        if (json.optString("namespace") != "crafting" || !json.has("recipe_container_cell_images")) {
+            warnings += "Could not find crafting.recipe_container_cell_images in ui/inventory_screen.json; the native unavailable-recipe overlay was not changed."
+            return 0
+        }
+
+        val nativeRecipeCellImages = JSONObject()
+            .put("type", "image")
+            .put("$" + "cell_images_binding_condition|default", "visible")
+            .put("size", "$" + "cell_image_size")
+            .put("$" + "cell_image_size|default", JSONArray().put("default").put("default"))
+            .put("bindings", JSONArray().put(
+                JSONObject()
+                    .put("binding_name", "#container_item_background_texture")
+                    .put("binding_name_override", "#texture")
+                    .put("binding_type", "collection")
+                    .put("binding_collection_name", "$" + "item_collection_name")
+                    .put("binding_condition", "$" + "cell_images_binding_condition")
+            ))
+        json.put("recipe_container_cell_images", nativeRecipeCellImages)
+        bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
+        return 1
+    }
+
     private fun applyReferenceContainerPatches(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>) {
         val path = "ui/container.json"
         val bytes = bedrock[path]
