@@ -143,7 +143,7 @@ object PackConverter {
             warnings += "Sound files were found but none could be mapped to a supported OGG sound definition."
         }
 
-        val packName = requestedName.trim().ifBlank { "Converted Java Pack" }.take(64)
+        val packName = requestedName.ifBlank { "Converted Java Pack" }
         bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
         bedrock["conversion_report.txt"] = buildString {
             appendLine("Java2Bedrock Porter 0.2.0")
