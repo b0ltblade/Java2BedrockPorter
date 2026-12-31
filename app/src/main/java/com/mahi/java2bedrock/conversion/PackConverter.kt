@@ -237,6 +237,9 @@ object PackConverter {
             if (bedrockCategory == "gui" && targetTail == "widgets.png") targetTail = "gui.png"
             if (bedrockCategory == "painting" && targetTail == "paintings_kristoffer_zetterstrand.png") targetTail = "kz.png"
             if (bedrockCategory == "entity" && targetTail == "chest/normal_double.png") targetTail = "chest/double_normal.png"
+            // Bedrock expects the plural entity texture filename. Write only arrows.png;
+            // do not leave the Java arrow.png alias in the output pack.
+            if (bedrockCategory == "entity" && targetTail == "arrow.png") targetTail = "arrows.png"
             val target = if (namespace == "minecraft") {
                 "textures/$bedrockCategory/$targetTail"
             } else {
@@ -1696,25 +1699,138 @@ object PackConverter {
         if (bytes != null) {
             val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
             if (json != null) {
+                // Keep the brewing stand panel aligned to the user's verified layout.
+                // These edits are applied to ui/container.json after the support ZIP is
+                // copied, so the bundled JSON cannot overwrite the corrected values.
+                json.optJSONObject("brewing_stand_bg")
+                    ?.put("texture", "textures/gui/newgui/brewing_stand")
                 val brewingPanel = json.optJSONObject("brewing_stand_panel")
-                fun visitBrewing(value: Any?) {
-                    if (value is JSONObject) {
-                        val keys = mutableListOf<String>()
-                        val iterator = value.keys()
-                        while (iterator.hasNext()) keys += iterator.next()
-                        for (key in keys) {
-                            val child = value.opt(key)
-                            if (key == "bottles" && child is JSONObject) {
-                                child.put("offset", JSONArray().put(55).put(45))
-                            } else {
-                                visitBrewing(child)
+                fun setNestedItemOffset(value: Any?, offset: JSONArray) {
+                    when (value) {
+                        is JSONObject -> {
+                            val keys = mutableListOf<String>()
+                            val iterator = value.keys()
+                            while (iterator.hasNext()) keys += iterator.next()
+                            for (key in keys) {
+                                val child = value.opt(key)
+                                if (key == "item@common.container_item" && child is JSONObject) {
+                                    child.put("offset", JSONArray(offset.toString()))
+                                } else setNestedItemOffset(child, offset)
                             }
                         }
-                    } else if (value is JSONArray) {
-                        for (i in 0 until value.length()) visitBrewing(value.opt(i))
+                        is JSONArray -> for (i in 0 until value.length()) setNestedItemOffset(value.opt(i), offset)
                     }
                 }
-                visitBrewing(brewingPanel)
+                fun patchBrewing(value: Any?) {
+                    when (value) {
+                        is JSONObject -> {
+                            val keys = mutableListOf<String>()
+                            val iterator = value.keys()
+                            while (iterator.hasNext()) keys += iterator.next()
+                            for (key in keys) {
+                                val child = value.opt(key)
+                                when {
+                                    key == "ingredient@common.container_item" && child is JSONObject ->
+                                        child.put("offset", JSONArray().put(78).put(16))
+                                    key == "fuel@common.container_item" && child is JSONObject ->
+                                        child.put("offset", JSONArray().put(16).put(16))
+                                    key == "bottles" && child is JSONObject -> {
+                                        child.put("size", JSONArray().put(69).put(18))
+                                        child.put("offset", JSONArray().put(55).put(45))
+                                        child.put("grid_dimensions", JSONArray().put(3).put(1))
+                                    }
+                                    key == "left" && child is JSONObject ->
+                                        setNestedItemOffset(child, JSONArray().put(0).put(0))
+                                    key == "middle" && child is JSONObject ->
+                                        setNestedItemOffset(child, JSONArray().put(0).put(7))
+                                    key == "right" && child is JSONObject ->
+                                        setNestedItemOffset(child, JSONArray().put(0).put(0))
+                                    key == "arrow" && child is JSONObject -> {
+                                        child.put("texture", "textures/gui/newgui/brewing_arrow")
+                                        child.put("size", JSONArray().put(9).put(28))
+                                        child.put("offset", JSONArray().put(97).put(16))
+                                        child.put("clip_direction", "up")
+                                    }
+                                    key == "bubbles" && child is JSONObject -> {
+                                        child.put("texture", "textures/gui/newgui/brewing_bubbles")
+                                        child.put("size", JSONArray().put(12).put(29))
+                                        child.put("offset", JSONArray().put(65).put(14))
+                                        child.put("clip_direction", "down")
+                                    }
+                                    key == "fuel_bar" && child is JSONObject -> {
+                                        child.put("texture", "textures/ui/brewing_fuel_bar_full")
+                                        child.put("size", JSONArray().put(18).put(4))
+                                        child.put("offset", JSONArray().put(16).put(36))
+                                        child.put("clip_direction", "left")
+                                    }
+                                }
+                                patchBrewing(child)
+                            }
+                        }
+                        is JSONArray -> for (i in 0 until value.length()) patchBrewing(value.opt(i))
+                    }
+                }
+                patchBrewing(brewingPanel)
+
+                // Remove the old custom tint overlays. Uncraftable recipe cells use
+                // Bedrock's native recipe-book red cell state (background value 5).
+                fun removeCustomTint(value: Any?) {
+                    when (value) {
+                        is JSONObject -> {
+                            val keys = mutableListOf<String>()
+                            val iterator = value.keys()
+                            while (iterator.hasNext()) keys += iterator.next()
+                            for (key in keys) {
+                                val child = value.opt(key)
+                                if (key.contains("tint", ignoreCase = true) ||
+                                    ((child as? JSONObject)?.optString("texture")?.contains("/tint", true) == true) ||
+                                    ((child as? JSONObject)?.optString("texture")?.endsWith("tint", true) == true)) {
+                                    value.remove(key)
+                                } else removeCustomTint(child)
+                            }
+                        }
+                        is JSONArray -> {
+                            for (i in value.length() - 1 downTo 0) {
+                                val child = value.opt(i)
+                                val childTexture = (child as? JSONObject)?.optString("texture").orEmpty()
+                                if (childTexture.contains("/tint", true) || childTexture.endsWith("tint", true)) {
+                                    value.remove(i)
+                                } else removeCustomTint(child)
+                            }
+                        }
+                    }
+                }
+                removeCustomTint(json)
+
+                // Reuse Mojang's built-in recipe-book red cell renderer instead of a
+                // custom tint texture/control. It is shown by the engine's native
+                // #container_item_background == 5 state.
+                fun installNativeUncraftableCell(value: Any?, keyPath: String = "") {
+                    when (value) {
+                        is JSONObject -> {
+                            val controls = value.optJSONArray("controls")
+                            val bindings = value.optJSONArray("bindings")
+                            val isRecipeCellImages = keyPath.contains("cell_images", true) &&
+                                (keyPath.contains("creative", true) || keyPath.contains("recipe", true) || keyPath.contains("crafting", true))
+                            val hasNativeBackgroundBinding = bindings?.let { array ->
+                                (0 until array.length()).any { i ->
+                                    array.optJSONObject(i)?.optString("binding_name") == "#container_item_background"
+                                }
+                            } == true
+                            if (isRecipeCellImages && controls != null && hasNativeBackgroundBinding) {
+                                val nativeName = "native_uncraftable_red@crafting.cell_image_recipe_default_red"
+                                val alreadyPresent = (0 until controls.length()).any { controls.optJSONObject(it)?.has(nativeName) == true }
+                                if (!alreadyPresent) controls.put(JSONObject().put(nativeName, JSONObject()))
+                            }
+                            val keys = mutableListOf<String>()
+                            val iterator = value.keys()
+                            while (iterator.hasNext()) keys += iterator.next()
+                            for (key in keys) installNativeUncraftableCell(value.opt(key), if (keyPath.isEmpty()) key else "$keyPath/$key")
+                        }
+                        is JSONArray -> for (i in 0 until value.length()) installNativeUncraftableCell(value.opt(i), keyPath)
+                    }
+                }
+                installNativeUncraftableCell(json)
 
                 // Match the reference pack's lighter recipe-cell renderer. The old
                 // support JSON added six conditional image layers to every recipe cell.
@@ -1851,13 +1967,10 @@ object PackConverter {
             "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles",
 
         )
-        // Return: [changed, contains brewing-bubble image, offset already shifted].
-        // Apply the +1px correction at the nearest control object that owns an offset,
-        // rather than moving the extracted 12x29 PNG itself.
-        fun remapProgressTextures(value: Any?): Triple<Boolean, Boolean, Boolean> {
+        // Remap legacy support-ZIP paths only. Brewing offsets are set explicitly
+        // above from the verified panel values; never shift the bubble offset here.
+        fun remapProgressTextures(value: Any?): Boolean {
             var changed = false
-            var hasBubble = false
-            var bubbleOffsetApplied = false
             when (value) {
                 is JSONObject -> {
                     val keys = mutableListOf<String>()
@@ -1870,24 +1983,8 @@ object PackConverter {
                             if (replacement != null) {
                                 value.put(key, replacement)
                                 changed = true
-                                if (child == "textures/ui/packs_java/brewing_bubbles") {
-                                    hasBubble = true
-                                }
                             }
-                        } else {
-                            val nested = remapProgressTextures(child)
-                            changed = changed || nested.first
-                            hasBubble = hasBubble || nested.second
-                            bubbleOffsetApplied = bubbleOffsetApplied || nested.third
-                        }
-                    }
-                    if (hasBubble && !bubbleOffsetApplied) {
-                        val offset = value.optJSONArray("offset")
-                        if (offset != null && offset.length() >= 2 && offset.opt(0) is Number) {
-                            offset.put(0, offset.optDouble(0) + 2.0)
-                            changed = true
-                            bubbleOffsetApplied = true
-                        }
+                        } else changed = remapProgressTextures(child) || changed
                     }
                 }
                 is JSONArray -> {
@@ -1898,28 +1995,18 @@ object PackConverter {
                             if (replacement != null) {
                                 value.put(i, replacement)
                                 changed = true
-                                if (child == "textures/ui/packs_java/brewing_bubbles") hasBubble = true
                             }
-                        } else {
-                            val nested = remapProgressTextures(child)
-                            changed = changed || nested.first
-                            hasBubble = hasBubble || nested.second
-                            bubbleOffsetApplied = bubbleOffsetApplied || nested.third
-                        }
+                        } else changed = remapProgressTextures(child) || changed
                     }
                 }
             }
-            return Triple(changed, hasBubble, bubbleOffsetApplied)
+            return changed
         }
         for ((uiPath, uiBytes) in bedrock.toMap()) {
             if (!uiPath.startsWith("ui/") || !uiPath.endsWith(".json")) continue
             val uiJson = runCatching { JSONObject(uiBytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
-            val progressResult = remapProgressTextures(uiJson)
-            if (progressResult.first) {
+            if (remapProgressTextures(uiJson)) {
                 bedrock[uiPath] = uiJson.toString(2).toByteArray(Charsets.UTF_8)
-            }
-            if (progressResult.second && !progressResult.third) {
-                warnings += "Brewing-bubble texture reference was found in $uiPath, but no local offset array was available for the requested 1px rightward adjustment."
             }
         }
     }
