@@ -341,77 +341,54 @@ object PackConverter {
             return output
         }
 
-        // Bedrock renders a carried grass block as a pre-tinted item texture,
-        // not as a live biome-colormap tint. Java item tint uses the grass colormap
-        // at the fixed item sample (temperature=0.5, downfall=1.0).
-        // If the pack supplies grass.png, sample that point; otherwise use the
-        // vanilla Bedrock carried-grass tint (#79C05A), matching the reference output.
-        val grassTint = run {
-            val colormapBytes = files["${root}assets/minecraft/textures/colormap/grass.png"]
-            if (colormapBytes != null) {
-                val options = BitmapFactory.Options().apply {
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                    inScaled = false
-                }
-                val colormap = BitmapFactory.decodeByteArray(colormapBytes, 0, colormapBytes.size, options)
-                if (colormap != null && colormap.width > 0 && colormap.height > 0) {
-                    val temperature = 0.5f
-                    val downfall = 1.0f
-                    val x = ((1.0f - temperature) * (colormap.width - 1)).toInt()
-                        .coerceIn(0, colormap.width - 1)
-                    val y = ((1.0f - temperature * downfall) * (colormap.height - 1)).toInt()
-                        .coerceIn(0, colormap.height - 1)
-                    val color = colormap.getPixel(x, y)
-                    colormap.recycle()
-                    intArrayOf(
-                        android.graphics.Color.red(color),
-                        android.graphics.Color.green(color),
-                        android.graphics.Color.blue(color)
-                    )
-                } else {
-                    colormap?.recycle()
-                    warnings += "The Java grass colormap could not be decoded; vanilla Bedrock carried-grass tint was used."
-                    intArrayOf(0x79, 0xC0, 0x5A)
-                }
-            } else {
-                intArrayOf(0x79, 0xC0, 0x5A)
-            }
-        }
+        // Restore the 0.2.28 grass tint behavior: use the vanilla tint for
+        // both the placed-side overlay and the pre-tinted carried top.
+        val grassTint = intArrayOf(0x79, 0xC0, 0x5A)
         fun tintGray(gray: Int): Int =
             (255 shl 24) or
                 ((gray * grassTint[0] + 127) / 255 shl 16) or
                 ((gray * grassTint[1] + 127) / 255 shl 8) or
                 ((gray * grassTint[2] + 127) / 255)
 
-        var count = 0
-        val topBytes = source("grass_block_top.png", "grass_top.png")
-        if (topBytes != null) {
-            bedrock["textures/blocks/grass_top.png"] = topBytes
-            val top = BitmapFactory.decodeByteArray(topBytes, 0, topBytes.size)
-            if (top != null) {
+        // Pre-tint only the carried/hand-held grass top. The placed grass top
+        // remains the original Java texture and keeps its normal Bedrock tint path.
+        fun preTintGrassTop(bytes: ByteArray): ByteArray? {
+            val top = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            try {
                 val pixels = IntArray(top.width * top.height)
                 top.getPixels(pixels, 0, top.width, 0, 0, top.width, top.height)
-                val carried = IntArray(pixels.size)
                 for (i in pixels.indices) {
                     val pixel = pixels[i]
                     val red = android.graphics.Color.red(pixel)
                     val green = android.graphics.Color.green(pixel)
                     val blue = android.graphics.Color.blue(pixel)
                     val alpha = android.graphics.Color.alpha(pixel)
-                    carried[i] = if (maxOf(red, green, blue) - minOf(red, green, blue) <= 3) {
-                        (tintGray(green) and 0x00ffffff) or (alpha shl 24)
-                    } else pixel
+                    if (maxOf(red, green, blue) - minOf(red, green, blue) <= 3) {
+                        pixels[i] = (tintGray(green) and 0x00ffffff) or (alpha shl 24)
+                    }
                 }
-                val carriedBitmap = Bitmap.createBitmap(top.width, top.height, Bitmap.Config.ARGB_8888)
-                carriedBitmap.setPixels(carried, 0, top.width, 0, 0, top.width, top.height)
-                val carriedBytes = encodePng(carriedBitmap)
+                val carried = Bitmap.createBitmap(top.width, top.height, Bitmap.Config.ARGB_8888)
+                carried.setPixels(pixels, 0, top.width, 0, 0, top.width, top.height)
+                return try {
+                    encodePng(carried)
+                } finally {
+                    carried.recycle()
+                }
+            } finally {
+                top.recycle()
+            }
+        }
+
+        val topBytes = source("grass_block_top.png", "grass_top.png")
+        if (topBytes != null) {
+            bedrock["textures/blocks/grass_top.png"] = topBytes
+            val carriedBytes = preTintGrassTop(topBytes)
+            if (carriedBytes != null) {
                 // Keep the carried top as its own explicit atlas texture. The side
                 // uses the separate grass_carried atlas key and must never shadow this.
                 bedrock["textures/blocks/grass_carried_top.png"] = carriedBytes
                 // Retain the legacy vanilla filename as a compatibility alias.
                 bedrock["textures/blocks/grass_carried.png"] = carriedBytes
-                carriedBitmap.recycle()
-                top.recycle()
                 count += 3
             } else {
                 warnings += "Could not decode the Java grass top texture; the held grass top was not generated."
