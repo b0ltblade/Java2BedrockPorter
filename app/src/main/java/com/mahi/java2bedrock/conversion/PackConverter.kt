@@ -1913,7 +1913,8 @@ object PackConverter {
                         while (iterator.hasNext()) keys += iterator.next()
                         for (key in keys) {
                             val child = value.opt(key)
-                            if (child is String && child == "crafting.crafting_container_cell_images") {
+                            if (key == "$" + "background_images" && child is String &&
+                                child == "crafting.crafting_container_cell_images") {
                                 value.put(key, "b0ltblade.crafting_recipe_cell_images")
                             } else {
                                 patchCraftingRecipeCellImages(child)
