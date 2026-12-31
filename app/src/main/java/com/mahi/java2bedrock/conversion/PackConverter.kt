@@ -2,8 +2,6 @@ package com.mahi.java2bedrock.conversion
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.Matrix
 import org.json.JSONArray
 import org.json.JSONObject
@@ -288,19 +286,23 @@ object PackConverter {
      * Modern grass_block_* names are normalized in convertTextures(); legacy
      * grass_* names already use the canonical paths below.
      */
+    /**
+     * Reproduces Swim Pack Porter's grass-side conversion:
+     * copy dirt, set every non-transparent base pixel's alpha to 1, then
+     * composite the grass-side overlay over it using nearest-neighbor scaling.
+     * The result is written as a 32-bit TGA.
+     *
+     * Modern grass_block_* names are normalized in convertTextures(); legacy
+     * grass_* names already use the canonical paths below.
+     */
     private fun applyGrassTextureCompatibility(
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
     ): Int {
         val dirtBytes = bedrock["textures/blocks/dirt.png"] ?: return 0
-        val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"]
-            ?: return 0
+        val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"] ?: return 0
 
-        fun encodeTga(bitmap: Bitmap): ByteArray {
-            val width = bitmap.width
-            val height = bitmap.height
-            val pixels = IntArray(width * height)
-            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+        fun encodeTga(width: Int, height: Int, pixels: IntArray): ByteArray {
             val output = ByteArray(18 + width * height * 4)
             output[2] = 2
             output[12] = (width and 0xff).toByte()
@@ -325,33 +327,47 @@ object PackConverter {
                 overlay.recycle()
                 return null
             }
-            var canvasBitmap: Bitmap? = null
-            var scaledOverlay: Bitmap? = null
             try {
-                canvasBitmap = base.copy(Bitmap.Config.ARGB_8888, true) ?: return null
-                val pixels = IntArray(canvasBitmap.width * canvasBitmap.height)
-                canvasBitmap.getPixels(pixels, 0, canvasBitmap.width, 0, 0, canvasBitmap.width, canvasBitmap.height)
-                for (i in pixels.indices) {
-                    val pixel = pixels[i]
-                    val alpha = android.graphics.Color.alpha(pixel)
-                    if (alpha != 0) {
-                        pixels[i] = (1 shl 24) or (pixel and 0x00ffffff)
+                val width = base.width
+                val height = base.height
+                val basePixels = IntArray(width * height)
+                val overlayPixels = IntArray(overlay.width * overlay.height)
+                base.getPixels(basePixels, 0, width, 0, 0, width, height)
+                overlay.getPixels(overlayPixels, 0, overlay.width, 0, 0, overlay.width, overlay.height)
+
+                val outputPixels = IntArray(basePixels.size)
+                for (y in 0 until height) {
+                    // Nearest-neighbor resize, matching Swim Porter's overlay scaling.
+                    val sourceY = (y * overlay.height / height).coerceIn(0, overlay.height - 1)
+                    for (x in 0 until width) {
+                        val index = y * width + x
+                        val sourceX = (x * overlay.width / width).coerceIn(0, overlay.width - 1)
+                        val basePixel = basePixels[index]
+                        val overlayPixel = overlayPixels[sourceY * overlay.width + sourceX]
+
+                        val baseA = if (android.graphics.Color.alpha(basePixel) == 0) 0 else 1
+                        val overlayA = android.graphics.Color.alpha(overlayPixel)
+                        val retainedBaseA = (baseA * (255 - overlayA) + 127) / 255
+                        val outA = overlayA + retainedBaseA
+                        if (outA == 0) {
+                            outputPixels[index] = 0
+                        } else {
+                            fun compositeChannel(shift: Int): Int {
+                                val foreground = (overlayPixel ushr shift) and 0xff
+                                val background = (basePixel ushr shift) and 0xff
+                                val numerator = foreground * overlayA + background * retainedBaseA
+                                return ((numerator + outA / 2) / outA).coerceIn(0, 255)
+                            }
+                            outputPixels[index] =
+                                (outA shl 24) or
+                                (compositeChannel(16) shl 16) or
+                                (compositeChannel(8) shl 8) or
+                                compositeChannel(0)
+                        }
                     }
                 }
-                canvasBitmap.setPixels(pixels, 0, canvasBitmap.width, 0, 0, canvasBitmap.width, canvasBitmap.height)
-
-                scaledOverlay = Bitmap.createScaledBitmap(
-                    overlay, canvasBitmap.width, canvasBitmap.height, false
-                )
-                val paint = Paint().apply {
-                    isFilterBitmap = false
-                    isAntiAlias = false
-                }
-                Canvas(canvasBitmap).drawBitmap(scaledOverlay, 0f, 0f, paint)
-                return encodeTga(canvasBitmap)
+                return encodeTga(width, height, outputPixels)
             } finally {
-                if (scaledOverlay != null && scaledOverlay !== overlay) scaledOverlay.recycle()
-                canvasBitmap?.recycle()
                 overlay.recycle()
                 base.recycle()
             }
