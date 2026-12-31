@@ -1177,7 +1177,7 @@ object PackConverter {
             return changed
         }
 
-        val definitionsPath = "ui/packs_java_containers.json"
+        val definitionsPath = "ui/container_screens.json"
         val definitionsBytes = bedrock[definitionsPath]
         var changedCount = 0
         if (definitionsBytes != null) {
@@ -1274,7 +1274,7 @@ object PackConverter {
                             for (key in keys) {
                                 if ((key == "$" + "text_background_default" ||
                                      key == "$" + "text_background_hover") &&
-                                    value.optString(key) == "packs_java.creative_search_field") {
+                                    value.optString(key) == "b0ltblade.creative_search_field") {
                                     value.remove(key)
                                 } else removeCreativeSearchReferences(value.opt(key))
                             }
@@ -1356,20 +1356,20 @@ object PackConverter {
                     val tradeScreen = tradeScreenBytes?.let {
                         runCatching { JSONObject(it.toString(Charsets.UTF_8)) }.getOrNull()
                     }
-                    if (tradeScreen != null && tradeScreen.toString().contains("packs_java.villager_panel")) {
+                    if (tradeScreen != null && tradeScreen.toString().contains("b0ltblade.villager_panel")) {
                         bedrock.remove(tradeScreenPath)
                         warnings += "The custom 276px villager trade screen was omitted because this pack only provides the legacy villager texture."
                     }
                 }
             } else {
-                warnings += "Could not parse ui/packs_java_containers.json for pack-specific container adaptation."
+                warnings += "Could not parse ui/container_screens.json for pack-specific container adaptation."
             }
         }
 
         // The base container.json is a second layer of the UI system. Adapt
         // its Java-specific backgrounds as well, while retaining the native
         // control trees and focus bindings for containers without source artwork.
-        val baseContainerPath = "ui/container.json"
+        val baseContainerPath = "ui/container_screens.json"
         val baseContainerBytes = bedrock[baseContainerPath]
         if (baseContainerBytes != null) {
             val baseContainer = runCatching {
@@ -1397,7 +1397,7 @@ object PackConverter {
                     if (!hasSourceTexture(sourceName)) {
                         val background = baseContainer.optJSONObject(definition) ?: continue
                         background.put("texture", "textures/gui/newgui/fallback_panel")
-                        missingBackgrounds += "packs_java.$definition"
+                        missingBackgrounds += "b0ltblade.$definition"
                     }
                 }
                 if (missingBackgrounds.isNotEmpty()) {
@@ -1410,9 +1410,9 @@ object PackConverter {
                                 for (key in keys) {
                                     val child = value.opt(key)
                                     if (child is String && child in missingBackgrounds) {
-                                        value.put(key, "packs_java.fallback_panel")
+                                        value.put(key, "b0ltblade.fallback_panel")
                                         if (key == "$" + "dialog_background") {
-                                            value.put("$" + "background_images", "packs_java.fallback_cell")
+                                            value.put("$" + "background_images", "b0ltblade.fallback_cell")
                                         }
                                     } else {
                                         patchMissingBackgrounds(child)
@@ -1431,12 +1431,12 @@ object PackConverter {
                     changedCount++
                 }
             } else {
-                warnings += "Could not parse ui/container.json for pack-specific container adaptation."
+                warnings += "Could not parse ui/container_screens.json for pack-specific container adaptation."
             }
         }
 
         // Both specialized furnace containers intentionally share the furnace screen file.
-        val containerJsonPath = "ui/container.json"
+        val containerJsonPath = "ui/container_screens.json"
         bedrock[containerJsonPath]?.let { bytes ->
             val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
             if (json != null) {
@@ -1469,7 +1469,7 @@ object PackConverter {
             val uiDefs = runCatching { JSONObject(defsBytes.toString(Charsets.UTF_8)) }.getOrNull()
             if (uiDefs != null) {
                 val list = uiDefs.optJSONArray("ui_defs") ?: JSONArray().also { uiDefs.put("ui_defs", it) }
-                val wanted = "ui/packs_java_containers.json"
+                val wanted = "ui/container_screens.json"
                 if ((0 until list.length()).none { list.optString(it) == wanted }) {
                     list.put(wanted)
                     bedrock[defsPath] = uiDefs.toString(2).toByteArray(Charsets.UTF_8)
@@ -1515,7 +1515,7 @@ object PackConverter {
                 is JSONArray -> for (i in 0 until value.length()) removeKeys(value.opt(i))
             }
         }
-        val definitionsPath = "ui/packs_java_containers.json"
+        val definitionsPath = "ui/container_screens.json"
         bedrock[definitionsPath]?.let { bytes ->
             runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()?.let { json ->
                 removeKeys(json)
@@ -1573,8 +1573,8 @@ object PackConverter {
             val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: return
             json.remove(screenDefinition)
             json.put(panelDefinition, JSONObject()
-                .put("$" + "dialog_background", "packs_java.fallback_panel")
-                .put("$" + "background_images", "packs_java.fallback_cell"))
+                .put("$" + "dialog_background", "b0ltblade.fallback_panel")
+                .put("$" + "background_images", "b0ltblade.fallback_cell"))
             json.put("namespace", namespace)
             bedrock[screenPath] = json.toString(2).toByteArray(Charsets.UTF_8)
             warnings += "No visible Java background for $namespace; native screen controls were retained with reference-style fallback panel/slots."
@@ -1589,8 +1589,8 @@ object PackConverter {
             bedrock["ui/smithing_table_2_screen.json"] = JSONObject()
                 .put("namespace", "smithing_table_2")
                 .put("smithing_table_panel", JSONObject()
-                    .put("$" + "dialog_background", "packs_java.fallback_panel")
-                    .put("$" + "background_images", "packs_java.fallback_cell"))
+                    .put("$" + "dialog_background", "b0ltblade.fallback_panel")
+                    .put("$" + "background_images", "b0ltblade.fallback_cell"))
                 .toString(2).toByteArray(Charsets.UTF_8)
             warnings += "Added the reference-style fallback definition for smithing_table_2_screen.json."
         }
@@ -1621,8 +1621,8 @@ object PackConverter {
             if (json != null) {
                 json.remove("crafter_screen")
                 json.put("panel_crafter", JSONObject()
-                    .put("$" + "dialog_background", "packs_java.fallback_panel")
-                    .put("$" + "background_images", "packs_java.fallback_cell"))
+                    .put("$" + "dialog_background", "b0ltblade.fallback_panel")
+                    .put("$" + "background_images", "b0ltblade.fallback_cell"))
                 bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
                 warnings += "No visible Java background for crafter; reference-style fallback panel/slots were applied."
             }
@@ -1638,7 +1638,7 @@ object PackConverter {
             for (i in 0 until variables.length()) {
                 val variable = variables.optJSONObject(i) ?: continue
                 if (variable.optString("requires") == "$" + "desktop_screen") {
-                    variable.put("$" + "screen_content", "packs_java.small_chest_panel")
+                    variable.put("$" + "screen_content", "b0ltblade.small_chest_panel")
                 } else if (variable.optString("requires") == "$" + "pocket_screen") {
                     variable.put("$" + "screen_content", "pocket_containers.small_chest_panel")
                 }
@@ -1650,7 +1650,7 @@ object PackConverter {
         // Brewing has a dedicated layout so its fuel slot, ingredient and bottles retain
         // their correct positions. Replace only missing visuals, not the layout or bindings.
         if (!hasJavaTexture("brewing_stand.png")) {
-            val path = "ui/container.json"
+            val path = "ui/container_screens.json"
             val json = bedrock[path]?.let { runCatching { JSONObject(it.toString(Charsets.UTF_8)) }.getOrNull() }
             if (json != null) {
                 json.optJSONObject("brewing_stand_bg")?.put("texture", "textures/gui/newgui/fallback_panel")
@@ -1665,7 +1665,7 @@ object PackConverter {
                             if (key == "ingredient@common.container_item" ||
                                 key == "fuel@common.container_item" ||
                                 key == "item@common.container_item") {
-                                (child as? JSONObject)?.put("$" + "background_images", "packs_java.fallback_cell")
+                                (child as? JSONObject)?.put("$" + "background_images", "b0ltblade.fallback_cell")
                             }
                             patchBrewingSlots(child)
                         }
@@ -1683,7 +1683,7 @@ object PackConverter {
     /** Bundles generic panel/slot art so absent Java container textures do not need a fallback ZIP. */
     /** Applies small layout corrections verified against the supplied reference pack. */
     private fun applyReferenceContainerPatches(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>) {
-        val path = "ui/container.json"
+        val path = "ui/container_screens.json"
         val bytes = bedrock[path]
         if (bytes != null) {
             val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
@@ -1738,7 +1738,7 @@ object PackConverter {
                         while (iterator.hasNext()) keys += iterator.next()
                         for (key in keys) {
                             val child = value.opt(key)
-                            if (key == "filter_toggle_holder@packs_java.furnace_filter_toggle_holder") {
+                            if (key == "filter_toggle_holder@b0ltblade.furnace_filter_toggle_holder") {
                                 value.remove(key)
                                 value.put("filter_toggle_holder@furnace.filter_toggle_holder", child)
                             } else {
@@ -1805,9 +1805,9 @@ object PackConverter {
                     for (i in 0 until controls.length()) {
                         val wrapper = controls.optJSONObject(i) ?: continue
                         wrapper.optJSONObject("crafting_label")?.put("offset", JSONArray().put(86).put(16))
-                        wrapper.optJSONObject("crafting_grid@packs_java.crafting_grid_2x2")
+                        wrapper.optJSONObject("crafting_grid@b0ltblade.crafting_grid_2x2")
                             ?.put("offset", JSONArray().put(87).put(25))
-                        wrapper.optJSONObject("crafting_output@packs_java.output_small")
+                        wrapper.optJSONObject("crafting_output@b0ltblade.output_small")
                             ?.put("offset", JSONArray().put(143).put(35))
                     }
                 }
@@ -1826,9 +1826,9 @@ object PackConverter {
             val rightPanel = furnaceJson?.optJSONObject("right_panel")
             if (furnaceJson != null && screen != null) {
                 screen.remove("variables")
-                rightPanel?.put("$" + "packs_java_furnace_flame|default", "textures/gui/newgui/furnace_flame")
-                rightPanel?.put("$" + "packs_java_furnace_arrow|default", "textures/gui/newgui/furnace_arrow")
-                rightPanel?.put("$" + "packs_java_furnace_arrow_size|default", JSONArray().put(24).put(16))
+                rightPanel?.put("$" + "b0ltblade_furnace_flame|default", "textures/gui/newgui/furnace_flame")
+                rightPanel?.put("$" + "b0ltblade_furnace_arrow|default", "textures/gui/newgui/furnace_arrow")
+                rightPanel?.put("$" + "b0ltblade_furnace_arrow_size|default", JSONArray().put(24).put(16))
                 bedrock[furnacePath] = furnaceJson.toString(2).toByteArray(Charsets.UTF_8)
             }
         }
