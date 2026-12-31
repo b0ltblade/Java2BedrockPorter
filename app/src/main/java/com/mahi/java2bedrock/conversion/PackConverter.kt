@@ -267,10 +267,9 @@ object PackConverter {
     }
 
     /**
-     * Normalizes Java grass-block texture names and the Bedrock carried-block atlas.
-     * Java's side overlay is composited over the full side texture; the base dirt
-     * pixels remain opaque. The terrain atlas aliases intentionally omit overlay_color
-     * so Bedrock does not biome-tint the dirt portion.
+     * Converts Java grass textures to Bedrock's separate placed/held grass assets.
+     * The Java side PNG supplies the full-color dirt and its green channel; the
+     * companion TGA supplies the alpha mask identifying the grass overlay.
      */
     private fun applyGrassTextureCompatibility(
         files: Map<String, ByteArray>,
@@ -280,100 +279,179 @@ object PackConverter {
     ): Int {
         fun source(vararg names: String): ByteArray? {
             for (name in names) {
-                val path = "${root}assets/minecraft/textures/blocks/$name"
-                val modernPath = "${root}assets/minecraft/textures/block/$name"
-                files[path]?.let { return it }
-                files[modernPath]?.let { return it }
+                val legacy = "${root}assets/minecraft/textures/blocks/$name"
+                val modern = "${root}assets/minecraft/textures/block/$name"
+                files[legacy]?.let { return it }
+                files[modern]?.let { return it }
             }
             return null
         }
 
+        // Decode uncompressed true-colour TGA (24/32-bit) into top-left ARGB pixels.
+        fun decodeTga(bytes: ByteArray): Triple<Int, Int, IntArray>? {
+            if (bytes.size < 18) return null
+            val idLength = bytes[0].toInt() and 0xff
+            val colorMapType = bytes[1].toInt() and 0xff
+            val imageType = bytes[2].toInt() and 0xff
+            val width = (bytes[12].toInt() and 0xff) or ((bytes[13].toInt() and 0xff) shl 8)
+            val height = (bytes[14].toInt() and 0xff) or ((bytes[15].toInt() and 0xff) shl 8)
+            val depth = bytes[16].toInt() and 0xff
+            val descriptor = bytes[17].toInt() and 0xff
+            if (colorMapType != 0 || imageType != 2 || width <= 0 || height <= 0 ||
+                (depth != 24 && depth != 32)) return null
+            val bytesPerPixel = depth / 8
+            val offset = 18 + idLength
+            if (offset + width * height * bytesPerPixel > bytes.size) return null
+            val pixels = IntArray(width * height)
+            val topOrigin = (descriptor and 0x20) != 0
+            val rightOrigin = (descriptor and 0x10) != 0
+            for (rawIndex in 0 until width * height) {
+                val rawX = rawIndex % width
+                val rawY = rawIndex / width
+                val x = if (rightOrigin) width - 1 - rawX else rawX
+                val y = if (topOrigin) rawY else height - 1 - rawY
+                val at = offset + rawIndex * bytesPerPixel
+                val blue = bytes[at].toInt() and 0xff
+                val green = bytes[at + 1].toInt() and 0xff
+                val red = bytes[at + 2].toInt() and 0xff
+                val alpha = if (bytesPerPixel == 4) bytes[at + 3].toInt() and 0xff else 255
+                pixels[y * width + x] = (alpha shl 24) or (red shl 16) or (green shl 8) or blue
+            }
+            return Triple(width, height, pixels)
+        }
+
+        // Bedrock prefers TGA for alpha-mask block textures. Write 32-bit BGRA,
+        // top-left origin, with an explicit eight-bit alpha channel.
+        fun encodeTga(width: Int, height: Int, pixels: IntArray): ByteArray {
+            val output = ByteArray(18 + width * height * 4)
+            output[2] = 2
+            output[12] = (width and 0xff).toByte()
+            output[13] = ((width ushr 8) and 0xff).toByte()
+            output[14] = (height and 0xff).toByte()
+            output[15] = ((height ushr 8) and 0xff).toByte()
+            output[16] = 32
+            output[17] = 0x28
+            var at = 18
+            for (pixel in pixels) {
+                output[at++] = (pixel and 0xff).toByte()
+                output[at++] = ((pixel ushr 8) and 0xff).toByte()
+                output[at++] = ((pixel ushr 16) and 0xff).toByte()
+                output[at++] = ((pixel ushr 24) and 0xff).toByte()
+            }
+            return output
+        }
+
+        val grassTint = intArrayOf(0x79, 0xC0, 0x5A)
+        fun tintGray(gray: Int): Int =
+            (255 shl 24) or
+                ((gray * grassTint[0] + 127) / 255 shl 16) or
+                ((gray * grassTint[1] + 127) / 255 shl 8) or
+                ((gray * grassTint[2] + 127) / 255)
+
         var count = 0
-        fun alias(bytes: ByteArray?, target: String) {
-            if (bytes != null) {
-                bedrock["textures/blocks/$target"] = bytes
-                count++
-            }
-        }
-
         val topBytes = source("grass_block_top.png", "grass_top.png")
-        alias(topBytes, "grass_top.png")
-
-        val sideBytes = source("grass_block_side.png", "grass_side.png")
-        val overlayBytes = source("grass_block_side_overlay.png", "grass_side_overlay.png")
-        if (sideBytes != null && overlayBytes != null) {
-            val base = BitmapFactory.decodeByteArray(sideBytes, 0, sideBytes.size)
-            val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
-            if (base != null && overlay != null && base.width == overlay.width && base.height == overlay.height) {
-                val basePixels = IntArray(base.width * base.height)
-                val overlayPixels = IntArray(overlay.width * overlay.height)
-                val resultPixels = IntArray(base.width * base.height)
-                base.getPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
-                overlay.getPixels(overlayPixels, 0, overlay.width, 0, 0, overlay.width, overlay.height)
-                for (i in resultPixels.indices) {
-                    val foreground = overlayPixels[i]
-                    val background = basePixels[i]
-                    val foregroundAlpha = android.graphics.Color.alpha(foreground)
-                    val backgroundAlpha = android.graphics.Color.alpha(background)
-                    val inverse = 255 - foregroundAlpha
-                    val outputAlpha = foregroundAlpha + backgroundAlpha * inverse / 255
-                    val red = if (outputAlpha == 0) 0 else (
-                        android.graphics.Color.red(foreground) * foregroundAlpha +
-                            android.graphics.Color.red(background) * backgroundAlpha * inverse / 255
-                        ) * 255 / outputAlpha
-                    val green = if (outputAlpha == 0) 0 else (
-                        android.graphics.Color.green(foreground) * foregroundAlpha +
-                            android.graphics.Color.green(background) * backgroundAlpha * inverse / 255
-                        ) * 255 / outputAlpha
-                    val blue = if (outputAlpha == 0) 0 else (
-                        android.graphics.Color.blue(foreground) * foregroundAlpha +
-                            android.graphics.Color.blue(background) * backgroundAlpha * inverse / 255
-                        ) * 255 / outputAlpha
-                    resultPixels[i] = (outputAlpha.coerceIn(0, 255) shl 24) or
-                        (red.coerceIn(0, 255) shl 16) or
-                        (green.coerceIn(0, 255) shl 8) or
-                        blue.coerceIn(0, 255)
+        if (topBytes != null) {
+            bedrock["textures/blocks/grass_top.png"] = topBytes
+            val top = BitmapFactory.decodeByteArray(topBytes, 0, topBytes.size)
+            if (top != null) {
+                val pixels = IntArray(top.width * top.height)
+                top.getPixels(pixels, 0, top.width, 0, 0, top.width, top.height)
+                val carried = IntArray(pixels.size)
+                for (i in pixels.indices) {
+                    val pixel = pixels[i]
+                    val red = android.graphics.Color.red(pixel)
+                    val green = android.graphics.Color.green(pixel)
+                    val blue = android.graphics.Color.blue(pixel)
+                    val alpha = android.graphics.Color.alpha(pixel)
+                    carried[i] = if (maxOf(red, green, blue) - minOf(red, green, blue) <= 3) {
+                        (tintGray(green) and 0x00ffffff) or (alpha shl 24)
+                    } else pixel
                 }
-                val result = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-                result.setPixels(resultPixels, 0, base.width, 0, 0, base.width, base.height)
-                bedrock["textures/blocks/grass_side.png"] = encodePng(result)
-                result.recycle()
-                count++
+                val carriedBitmap = Bitmap.createBitmap(top.width, top.height, Bitmap.Config.ARGB_8888)
+                carriedBitmap.setPixels(carried, 0, top.width, 0, 0, top.width, top.height)
+                val carriedBytes = encodePng(carriedBitmap)
+                bedrock["textures/blocks/grass_carried.png"] = carriedBytes
+                // Keep the explicit Bedrock face-name alias as well.
+                bedrock["textures/blocks/grass_carried_top.png"] = carriedBytes
+                carriedBitmap.recycle()
+                top.recycle()
+                count += 3
             } else {
-                alias(sideBytes, "grass_side.png")
-                warnings += "Grass side overlay dimensions did not match grass_side; the original complete side texture was kept."
+                warnings += "Could not decode the Java grass top texture; the held grass top was not generated."
             }
-            base?.recycle()
-            overlay?.recycle()
-        } else {
-            // Do not replace the side with the transparent overlay alone.
-            alias(sideBytes, "grass_side.png")
         }
 
-        alias(
-            source("grass_block_side_snowed.png", "grass_side_snowed.png", "grass_block_side_snow.png", "grass_side_snow.png"),
-            "grass_side_snowed.png"
-        )
+        val sideBytes = source("grass_side.png", "grass_block_side.png")
+        val sideMaskBytes = source("grass_side.tga", "grass_block_side.tga")
+        var hasGrassSideMask = false
+        if (sideBytes != null && sideMaskBytes != null) {
+            val side = BitmapFactory.decodeByteArray(sideBytes, 0, sideBytes.size)
+            val mask = decodeTga(sideMaskBytes)
+            if (side != null && mask != null && side.width == mask.first && side.height == mask.second) {
+                val sidePixels = IntArray(side.width * side.height)
+                side.getPixels(sidePixels, 0, side.width, 0, 0, side.width, side.height)
+                val maskPixels = IntArray(sidePixels.size)
+                val carriedPixels = IntArray(sidePixels.size)
+                for (i in sidePixels.indices) {
+                    val base = sidePixels[i]
+                    val sourceMaskAlpha = android.graphics.Color.alpha(mask.third[i])
+                    val red = android.graphics.Color.red(base)
+                    val green = android.graphics.Color.green(base)
+                    val blue = android.graphics.Color.blue(base)
+                    val alpha = android.graphics.Color.alpha(base)
+                    if (sourceMaskAlpha >= 128) {
+                        // The green channel carries the Java grass shading. Bedrock's
+                        // overlay_color consumes this greyscale value as tint intensity.
+                        val gray = green
+                        maskPixels[i] = (255 shl 24) or (gray shl 16) or (gray shl 8) or gray
+                        val tinted = tintGray(gray)
+                        carriedPixels[i] = (alpha shl 24) or (tinted and 0x00ffffff)
+                    } else {
+                        // Keep the dirt RGB in transparent TGA pixels; Bedrock uses it
+                        // as the untinted portion of the side overlay texture.
+                        maskPixels[i] = base and 0x00ffffff
+                        carriedPixels[i] = base
+                    }
+                }
+                bedrock["textures/blocks/grass_side.tga"] = encodeTga(side.width, side.height, maskPixels)
+                val carriedSide = Bitmap.createBitmap(side.width, side.height, Bitmap.Config.ARGB_8888)
+                carriedSide.setPixels(carriedPixels, 0, side.width, 0, 0, side.width, side.height)
+                bedrock["textures/blocks/grass_side_carried.png"] = encodePng(carriedSide)
+                carriedSide.recycle()
+                side.recycle()
+                hasGrassSideMask = true
+                count += 2
+            } else {
+                side?.recycle()
+                warnings += "Could not match the Java grass side PNG and TGA mask; the original side texture was left untouched."
+            }
+        } else if (sideBytes != null) {
+            warnings += "Java grass_side.tga mask was not found; Bedrock grass-side overlay conversion was skipped to avoid a white or transparent side."
+        }
 
-        // Bedrock's carried grass block uses grass_carried_top, not grass_top.
-        // These aliases override only the grass atlas entries and deliberately omit
-        // overlay_color, preventing a green tint from being applied to the dirt.
         val terrainPath = "textures/terrain_texture.json"
-        val textureData = JSONObject()
-        if (sideBytes != null) {
-            textureData.put("grass_side", JSONObject().put("textures", "textures/blocks/grass_side"))
-            textureData.put("grass_carried", JSONObject().put("textures", "textures/blocks/grass_side"))
+        val textureData = runCatching {
+            JSONObject(bedrock[terrainPath]?.toString(Charsets.UTF_8) ?: "{}")
+                .optJSONObject("texture_data") ?: JSONObject()
+        }.getOrElse { JSONObject() }
+        if (hasGrassSideMask) {
+            textureData.put("grass_side", JSONObject()
+                .put("textures", "textures/blocks/grass_side")
+                .put("overlay_color", "#79C05A"))
+            textureData.put("grass_carried", JSONObject().put("textures", "textures/blocks/grass_side_carried"))
         }
         if (topBytes != null) {
-            textureData.put("grass_carried_top", JSONObject().put("textures", "textures/blocks/grass_top"))
+            textureData.put("grass_carried_top", JSONObject().put("textures", "textures/blocks/grass_carried"))
         }
         if (textureData.length() > 0) {
-            val terrainJson = JSONObject()
-                .put("resource_pack_name", "b0ltblade")
-                .put("texture_name", "atlas.terrain")
-                .put("padding", 8)
-                .put("num_mip_levels", 4)
-                .put("texture_data", textureData)
+            val terrainJson = runCatching {
+                JSONObject(bedrock[terrainPath]?.toString(Charsets.UTF_8) ?: "{}")
+            }.getOrElse { JSONObject() }
+            terrainJson.put("resource_pack_name", terrainJson.optString("resource_pack_name", "b0ltblade"))
+            terrainJson.put("texture_name", terrainJson.optString("texture_name", "atlas.terrain"))
+            terrainJson.put("padding", terrainJson.optInt("padding", 8))
+            terrainJson.put("num_mip_levels", terrainJson.optInt("num_mip_levels", 4))
+            terrainJson.put("texture_data", textureData)
             bedrock[terrainPath] = terrainJson.toString(2).toByteArray(Charsets.UTF_8)
             count += textureData.length()
         }
