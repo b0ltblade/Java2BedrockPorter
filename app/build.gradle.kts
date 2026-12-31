@@ -13,6 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 24
+        // Restored from the verified 0.2.22 baseline; changes are isolated to requested fixes.
         versionName = "0.2.23"
     }
     buildFeatures { compose = true }
