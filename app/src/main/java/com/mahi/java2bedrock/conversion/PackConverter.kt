@@ -1888,12 +1888,15 @@ object PackConverter {
                         }
                     }
                     if (ownsBubbleTexture) {
+                        // Match the supplied reference pack exactly: the 12x29 bubble
+                        // image control is positioned at [65, 14], with no accumulated shift.
                         val offset = value.optJSONArray("offset")
-                        if (offset != null && offset.length() >= 2 && offset.opt(0) is Number) {
-                            offset.put(0, offset.optDouble(0) + 2.0)
+                        if (offset == null || offset.length() < 2 ||
+                            offset.optDouble(0, Double.NaN) != 65.0 || offset.optDouble(1, Double.NaN) != 14.0) {
+                            value.put("offset", JSONArray().put(65).put(14))
                             changed = true
-                            bubbleOffsetApplied = true
                         }
+                        bubbleOffsetApplied = true
                     }
                 }
                 is JSONArray -> {
