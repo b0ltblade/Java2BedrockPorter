@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.2.34" // Swim Porter-style grass side conversion
+        versionCode = 36
+        versionName = "0.2.35" // Day/night sky settings and subpack conversion
     }
     buildFeatures { compose = true }
     compileOptions {
