@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "0.2.26" // grass, splashes and crafting recipe UI compatibility
+        versionCode = 28
+        versionName = "0.2.27" // grass side/carried texture, native recipe-book red cell and splash JSON fixes
     }
     buildFeatures { compose = true }
     compileOptions {
