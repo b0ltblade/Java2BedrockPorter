@@ -296,7 +296,8 @@ object PackConverter {
             }
         }
 
-        alias(source("grass_block_top.png", "grass_top.png"), "grass_top.png")
+        val topBytes = source("grass_block_top.png", "grass_top.png")
+        alias(topBytes, "grass_top.png")
 
         val sideBytes = source("grass_block_side.png", "grass_side.png")
         val overlayBytes = source("grass_block_side_overlay.png", "grass_side_overlay.png")
@@ -358,18 +359,24 @@ object PackConverter {
         // These aliases override only the grass atlas entries and deliberately omit
         // overlay_color, preventing a green tint from being applied to the dirt.
         val terrainPath = "textures/terrain_texture.json"
-        val terrainJson = JSONObject()
-            .put("resource_pack_name", "b0ltblade")
-            .put("texture_name", "atlas.terrain")
-            .put("padding", 8)
-            .put("num_mip_levels", 4)
         val textureData = JSONObject()
-            .put("grass_side", JSONObject().put("textures", "textures/blocks/grass_side"))
-            .put("grass_carried", JSONObject().put("textures", "textures/blocks/grass_side"))
-            .put("grass_carried_top", JSONObject().put("textures", "textures/blocks/grass_top"))
-        terrainJson.put("texture_data", textureData)
-        bedrock[terrainPath] = terrainJson.toString(2).toByteArray(Charsets.UTF_8)
-        count += 3
+        if (sideBytes != null) {
+            textureData.put("grass_side", JSONObject().put("textures", "textures/blocks/grass_side"))
+            textureData.put("grass_carried", JSONObject().put("textures", "textures/blocks/grass_side"))
+        }
+        if (topBytes != null) {
+            textureData.put("grass_carried_top", JSONObject().put("textures", "textures/blocks/grass_top"))
+        }
+        if (textureData.length() > 0) {
+            val terrainJson = JSONObject()
+                .put("resource_pack_name", "b0ltblade")
+                .put("texture_name", "atlas.terrain")
+                .put("padding", 8)
+                .put("num_mip_levels", 4)
+                .put("texture_data", textureData)
+            bedrock[terrainPath] = terrainJson.toString(2).toByteArray(Charsets.UTF_8)
+            count += textureData.length()
+        }
         return count
     }
 
