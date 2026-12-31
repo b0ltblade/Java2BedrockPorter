@@ -79,7 +79,9 @@ class MainActivity : ComponentActivity() {
                             val output = contentResolver.openOutputStream(outputUri, "w") ?: error("Unable to create output file.")
                             input.use { source -> output.use { destination ->
                                 val guiBase = assets.open("gui.png").use { it.readBytes() }
-                                val portingUi = assets.open("Porting stuff.zip").use { it.readBytes() }
+                                val portingUi = runCatching { assets.open("Porting_resources.zip") }
+                                    .getOrElse { assets.open("Porting stuff.zip") }
+                                    .use { it.readBytes() }
                                 PackConverter.convert(source, destination, packName, guiBase, portingUi)
                             } }
                         }
