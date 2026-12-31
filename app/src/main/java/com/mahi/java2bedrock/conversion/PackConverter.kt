@@ -237,6 +237,9 @@ object PackConverter {
             if (bedrockCategory == "gui" && targetTail == "widgets.png") targetTail = "gui.png"
             if (bedrockCategory == "painting" && targetTail == "paintings_kristoffer_zetterstrand.png") targetTail = "kz.png"
             if (bedrockCategory == "entity" && targetTail == "chest/normal_double.png") targetTail = "chest/double_normal.png"
+            // Java 1.8.9 names the projectile texture arrow.png; Bedrock's vanilla
+            // arrow entity resolves textures/entity/arrows. Keep the original path
+            // and add the Bedrock-native alias after copying.
             val target = if (namespace == "minecraft") {
                 "textures/$bedrockCategory/$targetTail"
             } else {
@@ -246,6 +249,9 @@ object PackConverter {
                 warnings += "Texture path collision at $target; the first file was kept."
             } else {
                 converted++
+                if (namespace == "minecraft" && bedrockCategory == "entity" && targetTail == "arrow.png") {
+                    bedrock.putIfAbsent("textures/entity/arrows.png", bytes)
+                }
                 // Bedrock consumes block-destruction stages from environment.
                 if (namespace == "minecraft" && bedrockCategory == "blocks" &&
                     targetTail.matches(Regex("destroy_stage_[0-9]+\\.png"))) {
@@ -832,27 +838,13 @@ object PackConverter {
                     val arrow = Bitmap.createBitmap(brewing, 176, 0, 9, 28)
                     bedrock["textures/gui/newgui/brewing_arrow.png"] = encodePng(arrow)
                     arrow.recycle()
-                    // Keep the existing 14px extraction (including its two transparent
-                    // columns at the left), then remove only those first two columns.
-                    // The visible/right-side pixels remain at their exact original positions.
-                    val bubbleWithInset = Bitmap.createBitmap(14, 29, Bitmap.Config.ARGB_8888)
-                    val bubbleSource = IntArray(12 * 29)
-                    val bubbleShifted = IntArray(14 * 29)
-                    brewing.getPixels(bubbleSource, 0, 12, 185, 0, 12, 29)
-                    for (y in 0 until 29) {
-                        System.arraycopy(bubbleSource, y * 12, bubbleShifted, y * 14 + 2, 12)
-                    }
-                    bubbleWithInset.setPixels(bubbleShifted, 0, 14, 0, 0, 14, 29)
-                    val bubbles = Bitmap.createBitmap(bubbleWithInset, 2, 0, 12, 29)
+                    // Extract only the Java 1.8.9 bubble artwork. It has no fuel-progress
+                    // texture, so do not emit a transparent override: Bedrock keeps its
+                    // native brewing fuel bar.
+                    val bubbles = Bitmap.createBitmap(brewing, 185, 0, 12, 29)
                     bedrock["textures/gui/newgui/brewing_bubbles.png"] = encodePng(bubbles)
                     bubbles.recycle()
-                    bubbleWithInset.recycle()
-                    // Java 1.8.9 has no brewing fuel-progress artwork. Preserve its
-                    // transparent atlas region so Bedrock does not draw a yellow bar.
-                    val fuelBar = Bitmap.createBitmap(brewing, 185, 29, 12, 4)
-                    bedrock["textures/gui/newgui/brewing_fuel.png"] = encodePng(fuelBar)
-                    fuelBar.recycle()
-                    count += 3
+                    count += 2
                 }
                 brewing.recycle()
             }
@@ -1851,9 +1843,9 @@ object PackConverter {
             "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles"
         )
 
-        // A bubble's offset belongs to the exact image-control object containing its
-        // texture field. Do not let a match bubble up to a parent layout and move an
-        // unrelated container. Apply the requested total +2px correction to that control.
+        // The reference brewing UI positions the 12x29 Java bubble sprite at [65, 14].
+        // Set that exact offset on the image control itself; do not accumulate pixel
+        // corrections or modify a parent layout.
         fun remapProgressTextures(value: Any?): Triple<Boolean, Boolean, Boolean> {
             var changed = false
             var hasBubble = false
@@ -1884,12 +1876,9 @@ object PackConverter {
                         }
                     }
                     if (ownsBubbleTexture) {
-                        val offset = value.optJSONArray("offset")
-                        if (offset != null && offset.length() >= 2 && offset.opt(0) is Number) {
-                            offset.put(0, offset.optDouble(0) + 2.0)
-                            changed = true
-                            bubbleOffsetApplied = true
-                        }
+                        value.put("offset", JSONArray().put(65).put(14))
+                        changed = true
+                        bubbleOffsetApplied = true
                     }
                 }
                 is JSONArray -> {
