@@ -99,7 +99,6 @@ object PackConverter {
         val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
         applyContainerFamilyAliases(bedrock)
         val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
-        applyNativeCraftingUnavailableOverlay(bedrock, warnings)
         applyFurnaceFamilyScreenAliases(bedrock)
         val aliasedPackUiCount = aliasPackUiTextures(files, root, bedrock)
         val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
@@ -1696,74 +1695,264 @@ object PackConverter {
 
     /** Bundles generic panel/slot art so absent Java container textures do not need a fallback ZIP. */
     /** Applies small layout corrections verified against the supplied reference pack. */
-    /**
-     * Restore the vanilla crafting recipe-cell texture binding.
-     * Bedrock supplies textures/ui/recipe_book_red_button for recipes that cannot
-     * currently be crafted; binding #container_item_background_texture to #texture
-     * lets the native red unavailable-state background render without custom tint assets.
-     */
-    private fun applyNativeCraftingUnavailableOverlay(
-        bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>
-    ): Int {
-        val path = "ui/inventory_screen.json"
-        val bytes = bedrock[path] ?: run {
-            warnings += "Could not apply the native crafting unavailable-recipe overlay because ui/inventory_screen.json is missing."
-            return 0
-        }
-        val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull() ?: run {
-            warnings += "Could not apply the native crafting unavailable-recipe overlay because ui/inventory_screen.json is invalid JSON."
-            return 0
-        }
-        if (json.optString("namespace") != "crafting" || !json.has("recipe_container_cell_images")) {
-            warnings += "Could not find crafting.recipe_container_cell_images in ui/inventory_screen.json; the native unavailable-recipe overlay was not changed."
-            return 0
-        }
-
-        val nativeRecipeCellImages = JSONObject()
-            .put("type", "image")
-            .put("$" + "cell_images_binding_condition|default", "visible")
-            .put("size", "$" + "cell_image_size")
-            .put("$" + "cell_image_size|default", JSONArray().put("default").put("default"))
-            .put("bindings", JSONArray().put(
-                JSONObject()
-                    .put("binding_name", "#container_item_background_texture")
-                    .put("binding_name_override", "#texture")
-                    .put("binding_type", "collection")
-                    .put("binding_collection_name", "$" + "item_collection_name")
-                    .put("binding_condition", "$" + "cell_images_binding_condition")
-            ))
-        json.put("recipe_container_cell_images", nativeRecipeCellImages)
-        bedrock[path] = json.toString(2).toByteArray(Charsets.UTF_8)
-        return 1
-    }
-
     private fun applyReferenceContainerPatches(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>) {
+        // The reference pack stores the actual brewing container panel in
+        // ui/packs_java_containers.json (namespace packs_java), not ui/container.json.
+        // Apply this after Porting stuff.zip has been copied and the Java artwork paths
+        // have been adapted, so this definition wins over the bundled support JSON.
+        val packContainersPath = "ui/packs_java_containers.json"
+        val packContainersBytes = bedrock[packContainersPath]
+        if (packContainersBytes != null) {
+            val packContainers = runCatching {
+                JSONObject(packContainersBytes.toString(Charsets.UTF_8))
+            }.getOrNull()
+            if (packContainers != null) {
+                val referenceBrewingPanel = """
+{
+  "type": "panel",
+  "controls": [
+    {"container_gamepad_helpers@common.container_gamepad_helpers": {}},
+    {"selected_item_details_factory@common.selected_item_details_factory": {}},
+    {"item_lock_notification_factory@common.item_lock_notification_factory": {}},
+    {
+      "root_panel@common.root_panel": {
+        "layer": 1,
+        "size": [176, 166],
+        "controls": [
+          {"common_panel@common.common_panel": {"§dialog_background": "packs_java.brewing_stand_bg"}},
+          {
+            "java_slots": {
+              "type": "panel",
+              "layer": 5,
+              "controls": [
+                {
+                  "title": {
+                    "type": "label",
+                    "layer": 2,
+                    "anchor_from": "top_middle",
+                    "anchor_to": "top_middle",
+                    "offset": [0, 6],
+                    "text": "§container_title",
+                    "color": "§title_text_color",
+                    "localize": "§localize_title",
+                    "enable_profanity_filter": true
+                  }
+                },
+                {
+                  "ingredient@common.container_item": {
+                    "anchor_from": "top_left",
+                    "anchor_to": "top_left",
+                    "offset": [78, 16],
+                    "§item_collection_name": "brewing_input_item",
+                    "§background_images": "common.empty_panel",
+                    "§focus_override_left_binding_type": "none",
+                    "§focus_override_left": "brewing_fuel"
+                  }
+                },
+                {
+                  "fuel@common.container_item": {
+                    "anchor_from": "top_left",
+                    "anchor_to": "top_left",
+                    "offset": [16, 16],
+                    "§item_collection_name": "brewing_fuel_item",
+                    "§cell_overlay_ref": "brewing_stand.fuel_empty_image",
+                    "§background_images": "common.empty_panel",
+                    "§focus_id_binding_type": "none",
+                    "§focus_id": "brewing_fuel",
+                    "§focus_override_right_binding_type": "none",
+                    "§focus_override_right": "brewing_input_item0"
+                  }
+                },
+                {
+                  "bottles": {
+                    "type": "grid",
+                    "size": [69, 18],
+                    "anchor_from": "top_left",
+                    "anchor_to": "top_left",
+                    "offset": [55, 45],
+                    "grid_dimensions": [3, 1],
+                    "collection_name": "brewing_result_items",
+                    "controls": [
+                      {
+                        "left": {
+                          "type": "panel",
+                          "grid_position": [0, 0],
+                          "controls": [
+                            {
+                              "item@common.container_item": {
+                                "anchor_from": "top_left",
+                                "anchor_to": "top_left",
+                                "offset": [0, 0],
+                                "§item_collection_name": "brewing_result_items",
+                                "§background_images": "common.empty_panel",
+                                "§focus_override_left_binding_type": "none",
+                                "§focus_override_left": "brewing_fuel"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "middle": {
+                          "type": "panel",
+                          "grid_position": [1, 0],
+                          "controls": [
+                            {
+                              "item@common.container_item": {
+                                "anchor_from": "top_left",
+                                "anchor_to": "top_left",
+                                "offset": [0, 7],
+                                "§item_collection_name": "brewing_result_items",
+                                "§background_images": "common.empty_panel"
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "right": {
+                          "type": "panel",
+                          "grid_position": [2, 0],
+                          "controls": [
+                            {
+                              "item@common.container_item": {
+                                "anchor_from": "top_left",
+                                "anchor_to": "top_left",
+                                "offset": [0, 0],
+                                "§item_collection_name": "brewing_result_items",
+                                "§background_images": "common.empty_panel"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "arrow": {
+                    "type": "image",
+                    "layer": 3,
+                    "texture": "textures/ui/packs_java/brewing_arrow",
+                    "size": [9, 28],
+                    "anchor_from": "top_left",
+                    "anchor_to": "top_left",
+                    "offset": [97, 16],
+                    "clip_direction": "up",
+                    "bindings": [
+                      {
+                        "binding_name": "#brewing_arrow_ratio",
+                        "binding_name_override": "#clip_ratio",
+                        "binding_condition": "always"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "bubbles": {
+                    "type": "image",
+                    "layer": 3,
+                    "texture": "textures/ui/packs_java/brewing_bubbles",
+                    "size": [12, 29],
+                    "anchor_from": "top_left",
+                    "anchor_to": "top_left",
+                    "offset": [65, 14],
+                    "clip_direction": "down",
+                    "bindings": [
+                      {
+                        "binding_name": "#brewing_bubbles_ratio",
+                        "binding_name_override": "#clip_ratio",
+                        "binding_condition": "always"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "fuel_bar": {
+                    "type": "image",
+                    "layer": 3,
+                    "texture": "textures/ui/brewing_fuel_bar_full",
+                    "size": [18, 4],
+                    "anchor_from": "top_left",
+                    "anchor_to": "top_left",
+                    "offset": [16, 36],
+                    "clip_direction": "left",
+                    "bindings": [
+                      {
+                        "binding_name": "#brewing_fuel_ratio",
+                        "binding_name_override": "#clip_ratio",
+                        "binding_condition": "always"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "inventory_title": {
+                    "type": "label",
+                    "layer": 2,
+                    "anchor_from": "top_left",
+                    "anchor_to": "top_left",
+                    "offset": [8, 72],
+                    "text": "container.inventory",
+                    "color": "§title_text_color"
+                  }
+                },
+                {"inventory_grid@packs_java.inventory_grid": {"offset": [7, 83]}},
+                {"hotbar_grid@packs_java.hotbar_grid": {"offset": [7, 141]}},
+                {"take_progress@common.inventory_take_progress_icon_button": {}}
+              ]
+            }
+          },
+          {"selected_icon@common.inventory_selected_icon_button": {}},
+          {"gamepad_cursor@common.gamepad_cursor_button": {}}
+        ]
+      }
+    },
+    {"flying_item_renderer@common.flying_item_renderer": {"layer": 15}}
+  ]
+}
+""".replace("§", "$");
+                packContainers.put("brewing_stand_panel", JSONObject(referenceBrewingPanel))
+                bedrock[packContainersPath] = packContainers.toString(2).toByteArray(Charsets.UTF_8)
+            } else {
+                warnings += "Could not parse ui/packs_java_containers.json; the reference brewing panel was not applied."
+            }
+        } else {
+            warnings += "ui/packs_java_containers.json was not found; the reference brewing panel was not applied."
+        }
+
+        // Keep the brewing screen selector identical to the supplied reference pack.
+        val brewingScreenPath = "ui/brewing_stand_screen.json"
+        val referenceBrewingScreen = """
+{
+  "namespace": "brewing_stand",
+  "brewing_stand_screen": {
+    "variables": [
+      {
+        "requires": "§desktop_screen",
+        "§screen_content": "packs_java.brewing_stand_panel",
+        "§screen_bg_content": "common.screen_background",
+        "§screen_background_alpha": 0.78
+      },
+      {
+        "requires": "§pocket_screen",
+        "§screen_content": "brewing_stand_pocket.brewing_stand_panel",
+        "§screen_bg_content": "common.screen_background",
+        "§screen_background_alpha": 0.4
+      }
+    ]
+  }
+}
+""".replace("§", "$");
+        if (bedrock.containsKey(brewingScreenPath)) {
+            bedrock[brewingScreenPath] = referenceBrewingScreen.toByteArray(Charsets.UTF_8)
+        }
+
         val path = "ui/container.json"
         val bytes = bedrock[path]
         if (bytes != null) {
             val json = runCatching { JSONObject(bytes.toString(Charsets.UTF_8)) }.getOrNull()
             if (json != null) {
-                val brewingPanel = json.optJSONObject("brewing_stand_panel")
-                fun visitBrewing(value: Any?) {
-                    if (value is JSONObject) {
-                        val keys = mutableListOf<String>()
-                        val iterator = value.keys()
-                        while (iterator.hasNext()) keys += iterator.next()
-                        for (key in keys) {
-                            val child = value.opt(key)
-                            if (key == "bottles" && child is JSONObject) {
-                                child.put("offset", JSONArray().put(55).put(45))
-                            } else {
-                                visitBrewing(child)
-                            }
-                        }
-                    } else if (value is JSONArray) {
-                        for (i in 0 until value.length()) visitBrewing(value.opt(i))
-                    }
-                }
-                visitBrewing(brewingPanel)
-
                 // Match the reference pack's lighter recipe-cell renderer. The old
                 // support JSON added six conditional image layers to every recipe cell.
                 json.put("furnace_cell_images", JSONObject()
@@ -1899,13 +2088,10 @@ object PackConverter {
             "textures/ui/packs_java/brewing_bubbles" to "textures/gui/newgui/brewing_bubbles",
 
         )
-        // Return: [changed, contains brewing-bubble image, offset already shifted].
-        // Apply the +1px correction at the nearest control object that owns an offset,
-        // rather than moving the extracted 12x29 PNG itself.
-        fun remapProgressTextures(value: Any?): Triple<Boolean, Boolean, Boolean> {
+        // Remap only texture paths. The reference brewing panel already supplies the
+        // exact bubble offset [65, 14]; texture remapping must never move that control.
+        fun remapProgressTextures(value: Any?): Boolean {
             var changed = false
-            var hasBubble = false
-            var bubbleOffsetApplied = false
             when (value) {
                 is JSONObject -> {
                     val keys = mutableListOf<String>()
@@ -1918,23 +2104,9 @@ object PackConverter {
                             if (replacement != null) {
                                 value.put(key, replacement)
                                 changed = true
-                                if (child == "textures/ui/packs_java/brewing_bubbles") {
-                                    hasBubble = true
-                                }
                             }
-                        } else {
-                            val nested = remapProgressTextures(child)
-                            changed = changed || nested.first
-                            hasBubble = hasBubble || nested.second
-                            bubbleOffsetApplied = bubbleOffsetApplied || nested.third
-                        }
-                    }
-                    if (hasBubble && !bubbleOffsetApplied) {
-                        val offset = value.optJSONArray("offset")
-                        if (offset != null && offset.length() >= 2 && offset.opt(0) is Number) {
-                            offset.put(0, offset.optDouble(0) + 2.0)
+                        } else if (remapProgressTextures(child)) {
                             changed = true
-                            bubbleOffsetApplied = true
                         }
                     }
                 }
@@ -1946,28 +2118,58 @@ object PackConverter {
                             if (replacement != null) {
                                 value.put(i, replacement)
                                 changed = true
-                                if (child == "textures/ui/packs_java/brewing_bubbles") hasBubble = true
                             }
-                        } else {
-                            val nested = remapProgressTextures(child)
-                            changed = changed || nested.first
-                            hasBubble = hasBubble || nested.second
-                            bubbleOffsetApplied = bubbleOffsetApplied || nested.third
+                        } else if (remapProgressTextures(child)) {
+                            changed = true
                         }
                     }
                 }
             }
-            return Triple(changed, hasBubble, bubbleOffsetApplied)
+            return changed
         }
+
+        // Remove all tint-specific controls from UI JSON definitions. This intentionally
+        // removes uncraftable_tint, selected_tint, group_*_tint and any image control
+        // whose texture points at the custom .../tint asset, leaving no tint code behind.
+        fun isTintTexture(value: Any?): Boolean {
+            if (value !is JSONObject) return false
+            val texture = value.optString("texture")
+            return texture.contains("/tint", ignoreCase = true) ||
+                texture.endsWith("tint.png", ignoreCase = true)
+        }
+        fun stripTintControls(value: Any?): Boolean {
+            var changed = false
+            when (value) {
+                is JSONObject -> {
+                    val keys = mutableListOf<String>()
+                    val iterator = value.keys()
+                    while (iterator.hasNext()) keys += iterator.next()
+                    for (key in keys) {
+                        val child = value.opt(key)
+                        if (key.contains("tint", ignoreCase = true) || isTintTexture(child)) {
+                            value.remove(key)
+                            changed = true
+                        } else if (stripTintControls(child)) {
+                            changed = true
+                        }
+                    }
+                }
+                is JSONArray -> {
+                    for (i in value.length() - 1 downTo 0) {
+                        if (stripTintControls(value.opt(i))) changed = true
+                    }
+                }
+            }
+            return changed
+        }
+
         for ((uiPath, uiBytes) in bedrock.toMap()) {
             if (!uiPath.startsWith("ui/") || !uiPath.endsWith(".json")) continue
             val uiJson = runCatching { JSONObject(uiBytes.toString(Charsets.UTF_8)) }.getOrNull() ?: continue
-            val progressResult = remapProgressTextures(uiJson)
-            if (progressResult.first) {
+            val progressChanged = remapProgressTextures(uiJson)
+            val tintChanged = stripTintControls(uiJson)
+            if (progressChanged || tintChanged) {
                 bedrock[uiPath] = uiJson.toString(2).toByteArray(Charsets.UTF_8)
-            }
-            if (progressResult.second && !progressResult.third) {
-                warnings += "Brewing-bubble texture reference was found in $uiPath, but no local offset array was available for the requested 1px rightward adjustment."
             }
         }
     }
