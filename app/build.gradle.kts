@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "0.2.24" // Native brewing fuel fallback + legacy arrow entity alias
+        versionCode = 26
+        versionName = "0.2.25" // b0ltblade UI namespace + container_screens compatibility
     }
     buildFeatures { compose = true }
     compileOptions {
