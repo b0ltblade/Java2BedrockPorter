@@ -1810,8 +1810,9 @@ object PackConverter {
                         is JSONObject -> {
                             val controls = value.optJSONArray("controls")
                             val bindings = value.optJSONArray("bindings")
-                            val isRecipeCellImages = keyPath.contains("cell_images", true) &&
-                                (keyPath.contains("creative", true) || keyPath.contains("recipe", true) || keyPath.contains("crafting", true))
+                            // The engine only shows this overlay for native background state 5,
+                            // so it is safe to register on every cell-image panel.
+                            val isRecipeCellImages = keyPath.contains("cell_images", true)
                             val hasNativeBackgroundBinding = bindings?.let { array ->
                                 (0 until array.length()).any { i ->
                                     array.optJSONObject(i)?.optString("binding_name") == "#container_item_background"
