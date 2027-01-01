@@ -325,8 +325,9 @@ object PackConverter {
         try {
             val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"]
             if (overlayBytes == null) {
-                // Legacy packs may already contain a baked grass side rather than a separate overlay.
-                bedrock["textures/blocks/grass_side.tga"] = encodeTga32(side)
+                // Legacy packs may already contain a baked/static grass side. Keep the
+                // source PNG intact; inventing a tint mask would tint the dirt incorrectly.
+                warnings += "No separate grass-side overlay was present; the source legacy grass_side texture was preserved without synthesizing a tint mask."
             } else {
                 val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
                 if (overlay == null) { warnings += "The source grass_side_overlay texture could not be decoded; the original grass-side texture was retained."; return 0 }
@@ -351,8 +352,10 @@ object PackConverter {
                     } finally { if (scaled !== overlay) scaled.recycle() }
                 } finally { overlay.recycle() }
             }
-            bedrock.remove("textures/blocks/grass_side.png")
-            bedrock.remove("textures/blocks/grass_side_overlay.png")
+            if (overlayBytes != null) {
+                bedrock.remove("textures/blocks/grass_side.png")
+                bedrock.remove("textures/blocks/grass_side_overlay.png")
+            }
             val snowBytes = bedrock["textures/blocks/grass_side_snowed.png"]
             if (snowBytes != null) {
                 val snow = BitmapFactory.decodeByteArray(snowBytes, 0, snowBytes.size)
