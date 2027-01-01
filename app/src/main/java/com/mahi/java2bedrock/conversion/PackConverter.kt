@@ -3663,24 +3663,41 @@ object PackConverter {
                 if (output !== bitmap) output.recycle()
             } finally { bitmap.recycle() }
         }
-        val generic = sourceContainers[sourcePrefix + "generic_54.png"]
+        val generic = bedrock["assets/minecraft/textures/gui/container/generic_54.png"]
         if (generic != null) {
+            // Match Swim Porter's container UI fallback: generic_54 supplies
+            // generic chest, ender chest and small-chest background assets.
             bedrock["assets/uidx/textures/gui/container/generic_54.png"] = generic
             bedrock["assets/uidx/textures/gui/container/ender_chest.png"] = generic
             bedrock["assets/uidx/textures/gui/container/small_chest.png"] = generic
         } else {
-            copyPrefix("assets/container/", "assets/minecraft/textures/gui/container/")
+            warnings += "Java layout has no generic_54.png fallback texture."
         }
         val globalPath = "ui/_global_variables.json"
         val global = bedrock[globalPath]?.toString(Charsets.UTF_8)
         if (global != null) {
-            var updated = global ?: ""
-            for ((path, bytes) in sourceContainers) {
-                val fileName = path.substringAfterLast('/').removeSuffix(".png").let { if (it == "blast_furnace" || it == "smoker") "furnace" else it }
+            var updated = global
+            val containerPrefix = "assets/minecraft/textures/gui/container/"
+            val containerAssets = bedrock.filterKeys {
+                it.startsWith(containerPrefix) && it.endsWith(".png", true)
+            }
+            val validDimensions = intArrayOf(256, 512, 1024, 2048, 4096, 8192)
+            for ((path, bytes) in containerAssets) {
                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
                 val averageDimension = (bitmap.width + bitmap.height) / 2
-                val dimension = intArrayOf(256, 512, 1024, 2048, 4096, 8192).minBy { kotlin.math.abs(it - averageDimension) }
+                val dimension = if (bitmap.width == bitmap.height && bitmap.width in validDimensions) {
+                    bitmap.width
+                } else {
+                    validDimensions.minBy { kotlin.math.abs(it - averageDimension) }
+                }
+                if (bitmap.width != dimension || bitmap.height != dimension) {
+                    val resized = Bitmap.createScaledBitmap(bitmap, dimension, dimension, false)
+                    bedrock[path] = encodePng(resized)
+                    if (resized !== bitmap) resized.recycle()
+                }
                 bitmap.recycle()
+                val fileName = path.removePrefix(containerPrefix).substringAfterLast('/').removeSuffix(".png")
+                    .let { if (it == "blast_furnace" || it == "smoker") "furnace" else it }
                 val variable = "\$" + fileName + "_resolution"
                 updated = updated.replace("\"" + variable + "\": \"256x\",", "\"" + variable + "\": \"" + dimension + "x\",")
             }
