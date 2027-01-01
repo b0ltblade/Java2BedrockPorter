@@ -3634,7 +3634,7 @@ object PackConverter {
         val globalPath = "ui/_global_variables.json"
         val global = bedrock[globalPath]?.toString(Charsets.UTF_8)
         if (global != null) {
-            var updated = global
+            var updated = global ?: ""
             for ((path, bytes) in sourceContainers) {
                 val fileName = path.substringAfterLast('/').removeSuffix(".png").let { if (it == "blast_furnace" || it == "smoker") "furnace" else it }
                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
