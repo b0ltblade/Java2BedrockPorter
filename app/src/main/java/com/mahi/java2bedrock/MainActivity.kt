@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
             activeSkyChoice = choice
             val fileName = javaPackName
                 .replace(Regex("§."), "")
-                .replace(Regex("[^\\p{L}\\p{N} _-]"), "")
+                .replace(Regex("[^\\p{L}\\p{N} _\\[\\]-]"), "")
                 .trim()
                 .replace(Regex("\\s+"), " ")
                 .ifBlank { "Java Resource Pack" }
@@ -241,7 +241,7 @@ class MainActivity : ComponentActivity() {
                                 Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
-                        Text("Java2Bedrock Porter · Development build 0.2.39", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                        Text("Java2Bedrock Porter · Development build 0.2.40", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                     } else if (screen == "settings") {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
