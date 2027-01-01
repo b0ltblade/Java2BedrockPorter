@@ -107,8 +107,8 @@ class MainActivity : ComponentActivity() {
                             input.use { source -> output.use { destination ->
                                 val guiBase = assets.open("gui.png").use { it.readBytes() }
                                 val portingUi = assets.open("Porting_resources.zip").use { it.readBytes() }
-                                val swimUi = assets.open("swim_porter_assets.zip").use { it.readBytes() }
-                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, swimUi)
+                                val javaLayoutResources = assets.open("java layout resources.zip").use { it.readBytes() }
+                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources)
                             } }
                         }
                         resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " wearable armor textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
@@ -241,7 +241,7 @@ class MainActivity : ComponentActivity() {
                                 Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
-                        Text("Java2Bedrock Porter · Development build 0.2.39", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                        Text("Java2Bedrock Porter · Development build 0.2.40", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                     } else if (screen == "settings") {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -302,7 +302,7 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                    Text(if (inventoryLayout == "bedrock") "Uses the current Bedrock-native container layout." else "Uses Swim Porter-style Java container screens. Menu buttons remain unchanged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                    Text(if (inventoryLayout == "bedrock") "Uses the current Bedrock-native container layout." else "Uses the bundled Java layout resources for Java-style container screens. Menu buttons remain unchanged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                 }
                             }
                         }
