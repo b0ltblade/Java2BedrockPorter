@@ -143,6 +143,7 @@ object PackConverter {
             warnings += "Sound files were found but none could be mapped to a supported OGG sound definition."
         }
 
+        removeObsoleteJavaAssets(bedrock)
         val packName = requestedName.ifBlank { "Converted Java Pack" }
         bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
         bedrock["conversion_report.txt"] = buildString {
@@ -3568,6 +3569,22 @@ object PackConverter {
             bedrock["texts/languages.json"] = JSONArray(translations.keys.sorted()).toString(2).toByteArray(Charsets.UTF_8)
         }
         return convertedFiles
+    }
+
+    /** Remove Java-only folders that have no Bedrock resource-pack role. */
+    private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>) {
+        val obsoleteFolders = setOf(
+            "particles", "forcefield", "server_selection", "book", "demo_background",
+            "stream_indicator", "spectator_widgets", "title", "presets", "container",
+            "achievement", "lunar"
+        )
+        val remove = bedrock.keys.filter { path ->
+            val segments = path.split('/')
+            segments.any { it in obsoleteFolders } ||
+                (segments.contains("gui") && segments.contains("resource_packs")) ||
+                (segments.contains("textures") && segments.contains("effect"))
+        }
+        remove.forEach { bedrock.remove(it) }
     }
 
     private fun safePath(raw: String): String? {
