@@ -117,7 +117,7 @@ object PackConverter {
         }
         val splashCount = convertSplashes(files, root, bedrock, warnings)
         val aliasedPackUiCount = aliasPackUiTextures(files, root, bedrock)
-        val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
+        val hotbarLayerCount = if (inventoryLayout == "bedrock") ensureHotbarItemAboveSelection(bedrock, warnings) else 0
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
         val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarLayerCount + aliasedPackUiCount + adaptiveContainerUiCount
