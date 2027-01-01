@@ -3277,7 +3277,7 @@ object PackConverter {
      * Porter's BuildCubemap algorithm. It intentionally chooses one primary
      * sky image; timed overlays/blending rules need a separate Bedrock design.
      */
-    data class SkyAvailability(val day: Boolean, val night: Boolean)
+    data class SkyAvailability(val sunrise: Boolean, val noon: Boolean, val sunset: Boolean, val midnight: Boolean) { val day get() = sunrise || noon || sunset; val night get() = midnight; val any get() = day || night }
 
     /** Scans recognized OptiFine/MCPatcher sky paths without extracting image data. */
     private data class SkyLayerSpec(val sourcePath: String, val index: Int, val values: Map<String, String>, val fallbackPhase: String? = null)
@@ -3372,10 +3372,10 @@ object PackConverter {
             }
         }
         val layers = readSkyLayers(files, inferSkyRoot(files.keys))
-        if (layers.isEmpty()) return SkyAvailability(false, false)
+        if (layers.isEmpty()) return SkyAvailability(false, false, false, false)
         val warnings = linkedSetOf<String>()
         fun available(time: Int) = layers.any { files.containsKey(it.sourcePath) && skyLayerBrightness(it, time, warnings) > 0f }
-        return SkyAvailability(available(720), available(0))
+        return SkyAvailability(available(360), available(720), available(1080), available(0))
     }
     private fun convertSky(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>, selection: String, manifestSubpacks: JSONArray): Int {
         val layers = readSkyLayers(files, root)
@@ -3383,7 +3383,18 @@ object PackConverter {
             if (files.keys.any { path -> skyPrefixes(root).any { path.startsWith(it) } && path.endsWith(".png", true) }) warnings += "Sky PNGs were found, but no numbered OptiFine sky properties or recognized cloud*/starfield* fallback images were found."
             return 0
         }
-        val phases = when (selection) { "day" -> listOf("day" to 720); "night" -> listOf("night" to 0); "both" -> listOf("day" to 720, "night" to 0); else -> emptyList() }
+        val phases = when (selection) {
+            "sunrise" -> listOf("sunrise" to 360)
+            "noon" -> listOf("noon" to 720)
+            "sunset" -> listOf("sunset" to 1080)
+            "midnight" -> listOf("midnight" to 0)
+            "daynight" -> listOf("noon" to 720, "midnight" to 0)
+            "all" -> listOf("sunrise" to 360, "noon" to 720, "sunset" to 1080, "midnight" to 0)
+            "day" -> listOf("noon" to 720)
+            "night" -> listOf("midnight" to 0)
+            "both" -> listOf("noon" to 720, "midnight" to 0)
+            else -> emptyList()
+        }
         if (phases.isEmpty()) return 0
         fun render(time: Int): List<Bitmap> {
             val output = arrayOfNulls<Bitmap>(6)
@@ -3414,10 +3425,10 @@ object PackConverter {
             if (faces.none { it.width > 16 }) { faces.forEach { it.recycle() }; warnings += "No usable OptiFine sky layers were available for the " + phase + " snapshot."; null } else phase to faces
         }
         if (rendered.isEmpty()) return 0
-        val subpacks = rendered.size == 2
-        if (subpacks) {
-            manifestSubpacks.put(JSONObject().put("folder_name","DaySky").put("name","Day Sky").put("memory_tier",0))
-            manifestSubpacks.put(JSONObject().put("folder_name","NightSky").put("name","Night Sky").put("memory_tier",1))
+        val subpacks = rendered.size > 1
+        if (subpacks) rendered.forEachIndexed { index, item ->
+            val phaseName = item.first.replaceFirstChar { it.uppercase() }
+            manifestSubpacks.put(JSONObject().put("folder_name", phaseName + "Sky").put("name", phaseName + " Sky").put("memory_tier", index))
         }
         var written = 0
         for ((phase,faces) in rendered) for (i in 0..5) {
@@ -3425,7 +3436,7 @@ object PackConverter {
             if (face.width <= 16) { face.recycle(); continue }
             val finalFace = if (i >= 4) Bitmap.createBitmap(face,0,0,face.width,face.height,Matrix().apply { postScale(-1f,-1f) },false).also { face.recycle() } else face
             val out = ByteArrayOutputStream(); finalFace.compress(Bitmap.CompressFormat.PNG,100,out); finalFace.recycle()
-            val folder = if (!subpacks) "" else if (phase == "day") "subpacks/DaySky/" else "subpacks/NightSky/"
+            val folder = if (!subpacks) "" else "subpacks/" + phase.replaceFirstChar { it.uppercase() } + "Sky/"
             bedrock[folder + "textures/environment/overworld_cubemap/cubemap_" + i + ".png"] = out.toByteArray(); written++
         }
         return written
