@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 37
-        versionName = "0.2.36" // OptiFine sky snapshots and segmented sky settings
+        versionCode = 38
+        versionName = "0.2.37" // OptiFine sky snapshots and segmented sky settings
     }
     buildFeatures { compose = true }
     compileOptions {
