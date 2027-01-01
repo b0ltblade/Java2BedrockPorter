@@ -3676,7 +3676,7 @@ object PackConverter {
         val globalPath = "ui/_global_variables.json"
         val global = bedrock[globalPath]?.toString(Charsets.UTF_8)
         if (global != null) {
-            var updated = global
+            var updated = global ?: ""
             val containerPrefix = "assets/minecraft/textures/gui/container/"
             val containerAssets = bedrock.filterKeys {
                 it.startsWith(containerPrefix) && it.endsWith(".png", true)
