@@ -3651,7 +3651,7 @@ object PackConverter {
         for ((path, bytes) in sourceContainers) {
             val relative = path.removePrefix(sourcePrefix)
             if (relative.isBlank() || !relative.endsWith(".png", true)) continue
-            val targetName = if (relative == "blast_furnace.png" || relative == "smoker.png") "furnace.png" else relative
+            val targetName = relative
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             if (bitmap == null) { warnings += "Java inventory layout could not decode container texture '$relative'."; continue }
             try {
