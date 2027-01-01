@@ -3643,7 +3643,7 @@ object PackConverter {
                 .filter { archive.containsKey(it) }
                 .distinct()
                 .toList()
-            val defs = JSONObject().put("ui_defs", JSONArray(required)).toString(2)
+            val defs = "/* (c) CrisXolt. Don't use any code design without permission! */\n" + JSONObject().put("ui_defs", JSONArray(required)).toString(2)
             bedrock["ui/_ui_defs.json"] = defs.toByteArray(Charsets.UTF_8)
         }
         // Install bundled Java-layout containers as fallbacks before source-pack textures.
