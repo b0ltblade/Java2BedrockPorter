@@ -3617,7 +3617,8 @@ object PackConverter {
             if (bitmap == null) { warnings += "Swim Java inventory layout could not decode container texture '$relative'."; continue }
             try {
                 val dimensions = intArrayOf(256, 512, 1024, 2048, 4096, 8192)
-                val dimension = dimensions.minBy { kotlin.math.abs(it - maxOf(bitmap.width, bitmap.height)) }
+                val averageDimension = (bitmap.width + bitmap.height) / 2
+                val dimension = dimensions.minBy { kotlin.math.abs(it - averageDimension) }
                 val output = if (bitmap.width == dimension && bitmap.height == dimension) bitmap else Bitmap.createScaledBitmap(bitmap, dimension, dimension, false)
                 bedrock["assets/minecraft/textures/gui/container/$targetName"] = encodePng(output)
                 if (output !== bitmap) output.recycle()
@@ -3638,7 +3639,8 @@ object PackConverter {
             for ((path, bytes) in sourceContainers) {
                 val fileName = path.substringAfterLast('/').removeSuffix(".png").let { if (it == "blast_furnace" || it == "smoker") "furnace" else it }
                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
-                val dimension = intArrayOf(256, 512, 1024, 2048, 4096, 8192).minBy { kotlin.math.abs(it - maxOf(bitmap.width, bitmap.height)) }
+                val averageDimension = (bitmap.width + bitmap.height) / 2
+                val dimension = intArrayOf(256, 512, 1024, 2048, 4096, 8192).minBy { kotlin.math.abs(it - averageDimension) }
                 bitmap.recycle()
                 val variable = "\$" + fileName + "_resolution"
                 updated = updated.replace("\"" + variable + "\": \"256x\",", "\"" + variable + "\": \"" + dimension + "x\",")
