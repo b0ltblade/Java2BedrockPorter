@@ -74,9 +74,9 @@ class MainActivity : ComponentActivity() {
         var screen by remember { mutableStateOf("home") }
         var skyMode by remember { mutableStateOf(preferences.getString("sky_mode", "daynight")?.let { if (it == "both") "daynight" else it } ?: "daynight") }
         var blockAnimationEnabled by remember { mutableStateOf(preferences.getBoolean("block_animation", true)) }
-        var customizationTab by remember { mutableStateOf("sky") }
+        var inventoryLayout by remember { mutableStateOf(preferences.getString("inventory_layout", "bedrock") ?: "bedrock") }
         var skyPromptType by remember { mutableStateOf("") }
-        var detectedSky by remember { mutableStateOf(PackConverter.SkyAvailability(false, false, false, false)) }
+        var detectedSky by remember { mutableStateOf(PackConverter.SkyAvailability(false, false)) }
         var activeSkyChoice by remember { mutableStateOf("both") }
         var promptMessage by remember { mutableStateOf("") }
 
@@ -107,7 +107,8 @@ class MainActivity : ComponentActivity() {
                             input.use { source -> output.use { destination ->
                                 val guiBase = assets.open("gui.png").use { it.readBytes() }
                                 val portingUi = assets.open("Porting_resources.zip").use { it.readBytes() }
-                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled)
+                                val swimUi = assets.open("swim_porter_assets.zip").use { it.readBytes() }
+                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, swimUi)
                             } }
                         }
                         resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " wearable armor textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
@@ -148,38 +149,23 @@ class MainActivity : ComponentActivity() {
                     if (!anySky) {
                         launchSave("none")
                     } else if (skyMode == "ask") {
-                        val count = listOf(availability.sunrise, availability.noon, availability.sunset, availability.midnight).count { it }
-                        if (count == 1) {
-                            val only = when {
-                                availability.sunrise -> "Sunrise"
-                                availability.noon -> "Noon"
-                                availability.sunset -> "Sunset"
-                                else -> "Midnight"
-                            }
-                            promptMessage = "Only " + only + " sky detected. Do you want to port it?"
-                            activeSkyChoice = only.lowercase()
-                            skyPromptType = "yesno"
-                        } else {
-                            promptMessage = "Which sky phase snapshots would you like to port?"
-                            skyPromptType = "choose"
+                        when {
+                            availability.day && availability.night -> { promptMessage = "Which sky would you like to port?"; skyPromptType = "choose" }
+                            availability.day -> { promptMessage = "Only Day sky detected. Do you want to port it?"; activeSkyChoice = "day"; skyPromptType = "yesno" }
+                            else -> { promptMessage = "Only Night sky detected. Do you want to port it?"; activeSkyChoice = "night"; skyPromptType = "yesno" }
                         }
                     } else {
                         val requestedAvailable = when (skyMode) {
-                            "sunrise" -> availability.sunrise
-                            "noon" -> availability.noon
-                            "sunset" -> availability.sunset
-                            "midnight" -> availability.midnight
-                            "daynight" -> availability.noon || availability.midnight
-                            "all" -> anySky
-                            else -> anySky
+                            "day" -> availability.day
+                            "night" -> availability.night
+                            "daynight" -> availability.day && availability.night
+                            else -> availability.any
                         }
                         if (!requestedAvailable) {
-                            promptMessage = "The selected sky phase isn't available. Do you want to port the available sky phase(s) instead?"
-                            activeSkyChoice = "all"
+                            activeSkyChoice = when { availability.day && availability.night -> "daynight"; availability.day -> "day"; availability.night -> "night"; else -> "none" }
+                            promptMessage = "The selected sky option is not fully available. Do you want to port the available sky instead?"
                             skyPromptType = "yesno"
-                        } else {
-                            launchSave(skyMode)
-                        }
+                        } else launchSave(skyMode)
                     }
                 } catch (e: Exception) {
                     status = "Could not inspect Java sky files: " + (e.message ?: e.toString())
