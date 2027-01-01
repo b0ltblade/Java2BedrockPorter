@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", swimAssetsZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -102,7 +102,7 @@ object PackConverter {
         var adaptiveContainerUiCount = 0
         var fallbackUiCount = 0
         if (inventoryLayout == "java") {
-            containerUiCount = convertSwimContainerUi(files, root, bedrock, warnings, swimAssetsZip)
+            containerUiCount = convertJavaContainerUi(files, root, bedrock, warnings, javaLayoutResourcesZip)
             portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings, menuAssetsOnly = true)
         } else {
             containerUiCount = convertContainerUi(files, root, bedrock, warnings)
@@ -3613,18 +3613,18 @@ object PackConverter {
 
     /** Remove Java-only folders that have no Bedrock resource-pack role. */
     /** Swim Porter-style Java container UI; no Bedrock-layout fallback panels or aliases. */
-    private fun convertSwimContainerUi(
+    private fun convertJavaContainerUi(
         files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>, swimAssetsZip: ByteArray?
+        warnings: MutableSet<String>, javaLayoutResourcesZip: ByteArray?
     ): Int {
         val sourcePrefix = "${root}assets/minecraft/textures/gui/container/"
         val sourceContainers = files.filterKeys { it.startsWith(sourcePrefix) }
-        if (swimAssetsZip == null) {
-            warnings += "Swim Porter UI support assets were not bundled; Java inventory layout could not be installed."
+        if (javaLayoutResourcesZip == null) {
+            warnings += "Java layout resources were not bundled; Java inventory layout could not be installed."
             return 0
         }
         val archive = linkedMapOf<String, ByteArray>()
-        ZipInputStream(swimAssetsZip.inputStream()).use { zip ->
+        ZipInputStream(javaLayoutResourcesZip.inputStream()).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory) safePath(entry.name)?.let { archive[it] = zip.readBytesBounded(MAX_UNCOMPRESSED.toLong()) }
@@ -3649,7 +3649,7 @@ object PackConverter {
             if (relative.isBlank() || !relative.endsWith(".png", true)) continue
             val targetName = if (relative == "blast_furnace.png" || relative == "smoker.png") "furnace.png" else relative
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            if (bitmap == null) { warnings += "Swim Java inventory layout could not decode container texture '$relative'."; continue }
+            if (bitmap == null) { warnings += "Java inventory layout could not decode container texture '$relative'."; continue }
             try {
                 val dimensions = intArrayOf(256, 512, 1024, 2048, 4096, 8192)
                 val averageDimension = (bitmap.width + bitmap.height) / 2
@@ -3681,8 +3681,8 @@ object PackConverter {
                 updated = updated.replace("\"" + variable + "\": \"256x\",", "\"" + variable + "\": \"" + dimension + "x\",")
             }
             bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
-        } else warnings += "Swim UI archive is missing ui/_global_variables.json; container texture resolution variables may not be updated."
-        if (sourceContainers.isEmpty()) warnings += "No Java container textures were found; Swim's default UI assets were installed."
+        } else warnings += "Java layout resources archive is missing ui/_global_variables.json; container texture resolution variables may not be updated."
+        if (sourceContainers.isEmpty()) warnings += "No Java container textures were found; bundled Java layout defaults were installed."
         return sourceContainers.size
     }
 
