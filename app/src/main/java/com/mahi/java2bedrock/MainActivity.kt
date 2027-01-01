@@ -72,9 +72,9 @@ class MainActivity : ComponentActivity() {
         var details by remember { mutableStateOf<List<String>>(emptyList()) }
         var resultSummary by remember { mutableStateOf("") }
         var screen by remember { mutableStateOf("home") }
-        var skyMode by remember { mutableStateOf(preferences.getString("sky_mode", "both") ?: "both") }
+        var skyMode by remember { mutableStateOf(preferences.getString("sky_mode", "daynight")?.let { if (it == "both") "daynight" else it } ?: "daynight") }
         var skyPromptType by remember { mutableStateOf("") }
-        var detectedSky by remember { mutableStateOf(PackConverter.SkyAvailability(false, false)) }
+        var detectedSky by remember { mutableStateOf(PackConverter.SkyAvailability(false, false, false, false)) }
         var activeSkyChoice by remember { mutableStateOf("both") }
         var promptMessage by remember { mutableStateOf("") }
 
@@ -142,29 +142,42 @@ class MainActivity : ComponentActivity() {
                         input.use { PackConverter.detectSkyAvailability(it) }
                     }
                     detectedSky = availability
-                    val anySky = availability.day || availability.night
+                    val anySky = availability.any
                     if (!anySky) {
                         launchSave("none")
                     } else if (skyMode == "ask") {
-                        if (availability.day && availability.night) {
-                            promptMessage = "Multiple skies detected. Which sky would you like to port?"
-                            skyPromptType = "choose"
-                        } else {
-                            val only = if (availability.day) "Day" else "Night"
+                        val count = listOf(availability.sunrise, availability.noon, availability.sunset, availability.midnight).count { it }
+                        if (count == 1) {
+                            val only = when {
+                                availability.sunrise -> "Sunrise"
+                                availability.noon -> "Noon"
+                                availability.sunset -> "Sunset"
+                                else -> "Midnight"
+                            }
                             promptMessage = "Only " + only + " sky detected. Do you want to port it?"
+                            activeSkyChoice = only.lowercase()
                             skyPromptType = "yesno"
-                            activeSkyChoice = if (availability.day) "day" else "night"
+                        } else {
+                            promptMessage = "Which sky phase snapshots would you like to port?"
+                            skyPromptType = "choose"
                         }
-                    } else if (skyMode == "day" && !availability.day && availability.night) {
-                        promptMessage = "Only Night sky detected. Do you want to port it instead?"
-                        activeSkyChoice = "night"
-                        skyPromptType = "yesno"
-                    } else if (skyMode == "night" && !availability.night && availability.day) {
-                        promptMessage = "Only Day sky detected. Do you want to port it instead?"
-                        activeSkyChoice = "day"
-                        skyPromptType = "yesno"
                     } else {
-                        launchSave(skyMode)
+                        val requestedAvailable = when (skyMode) {
+                            "sunrise" -> availability.sunrise
+                            "noon" -> availability.noon
+                            "sunset" -> availability.sunset
+                            "midnight" -> availability.midnight
+                            "daynight" -> availability.noon || availability.midnight
+                            "all" -> anySky
+                            else -> anySky
+                        }
+                        if (!requestedAvailable) {
+                            promptMessage = "The selected sky phase isn't available. Do you want to port the available sky phase(s) instead?"
+                            activeSkyChoice = "all"
+                            skyPromptType = "yesno"
+                        } else {
+                            launchSave(skyMode)
+                        }
                     }
                 } catch (e: Exception) {
                     status = "Could not inspect Java sky files: " + (e.message ?: e.toString())
@@ -236,11 +249,11 @@ class MainActivity : ComponentActivity() {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("CURRENT ENGINE LIMITATIONS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Text("Sky conversion evaluates numbered OptiFine sky layers at noon and midnight, including fade timing and supported blend modes, then exports the snapshots as Bedrock cubemaps. Time-based 3D rotation and world-location conditions are reported as limitations.", style = MaterialTheme.typography.bodySmall)
+                                Text("Sky conversion evaluates numbered OptiFine sky layers at sunrise, noon, sunset and midnight, including fade timing and supported blend modes, then exports the selected snapshots as Bedrock cubemaps. Time-based 3D rotation and world-location conditions are reported as limitations.", style = MaterialTheme.typography.bodySmall)
                                 Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
-                        Text("Java2Bedrock Porter · Development build 0.2.35", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                        Text("Java2Bedrock Porter · Development build 0.2.37", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                     } else if (screen == "settings") {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -257,26 +270,30 @@ class MainActivity : ComponentActivity() {
                                 Text("SKY CONVERSION", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                 Text("What skies to port", fontWeight = FontWeight.SemiBold)
                                 Text("Choose which Java sky should be converted into Bedrock cubemaps.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-                                val options = listOf("day" to "DAY", "night" to "NIGHT", "both" to "BOTH", "ask" to "ASK")
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    options.forEach { (value, label) ->
-                                        Box(
-                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                                .background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent)
-                                                .clickable {
-                                                    skyMode = value
-                                                    preferences.edit().putString("sky_mode", value).apply()
-                                                }.padding(vertical = 14.dp, horizontal = 2.dp),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                                @androidx.compose.runtime.Composable
+                                fun SkyChoiceRow(options: List<Pair<String, String>>) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        options.forEach { (value, label) ->
+                                            Box(
+                                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                                    .background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent)
+                                                    .clickable {
+                                                        skyMode = value
+                                                        preferences.edit().putString("sky_mode", value).apply()
+                                                    }.padding(vertical = 13.dp, horizontal = 1.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                                            }
                                         }
                                     }
                                 }
-                                Text("ASK opens a choice when both sky phases are available.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                SkyChoiceRow(listOf("sunrise" to "SUNRISE", "noon" to "NOON", "sunset" to "SUNSET", "midnight" to "MIDNIGHT"))
+                                SkyChoiceRow(listOf("daynight" to "DAY & NIGHT", "all" to "ALL", "ask" to "ASK"))
+                                Text("Day & Night exports noon and midnight. All exports all four snapshots. Ask lets you choose when converting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
                     }
@@ -292,10 +309,19 @@ class MainActivity : ComponentActivity() {
                 text = { Text(promptMessage) },
                 confirmButton = {
                     if (choose) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = { launchSave("day") }, enabled = detectedSky.day) { Text("Day") }
-                            TextButton(onClick = { launchSave("night") }, enabled = detectedSky.night) { Text("Night") }
-                            TextButton(onClick = { launchSave("both") }, enabled = detectedSky.day && detectedSky.night) { Text("Both") }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { launchSave("sunrise") }, enabled = detectedSky.sunrise) { Text("Sunrise") }
+                                TextButton(onClick = { launchSave("noon") }, enabled = detectedSky.noon) { Text("Noon") }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { launchSave("sunset") }, enabled = detectedSky.sunset) { Text("Sunset") }
+                                TextButton(onClick = { launchSave("midnight") }, enabled = detectedSky.midnight) { Text("Midnight") }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { launchSave("daynight") }, enabled = detectedSky.noon || detectedSky.midnight) { Text("Day & Night") }
+                                TextButton(onClick = { launchSave("all") }, enabled = detectedSky.any) { Text("All") }
+                            }
                         }
                     } else {
                         TextButton(onClick = { launchSave(activeSkyChoice) }) { Text("Yes") }
