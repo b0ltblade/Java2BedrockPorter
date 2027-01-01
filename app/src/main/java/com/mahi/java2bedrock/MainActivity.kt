@@ -253,39 +253,34 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     } else {
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Text("CUSTOMIZATION", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    listOf("sky" to "SKY", "animation" to "ANIMATION").forEach { (value, label) ->
-                                        Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (customizationTab == value) Color(0xFF19C900) else Color.Transparent).clickable { customizationTab = value }.padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                                            Text(label, color = if (customizationTab == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                }
-                                if (customizationTab == "sky") {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text("SKY CONVERSION", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                     Text("What skies to port", fontWeight = FontWeight.SemiBold)
                                     Text("Choose which Java sky snapshots should be converted into Bedrock cubemaps.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        listOf("sunrise" to "SUNRISE", "noon" to "NOON", "sunset" to "SUNSET", "midnight" to "MIDNIGHT").forEach { (value, label) ->
-                                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent).clickable { skyMode = value; preferences.edit().putString("sky_mode", value).apply() }.padding(vertical = 13.dp, horizontal = 1.dp), contentAlignment = Alignment.Center) {
-                                                Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                                        listOf("day" to "DAY", "night" to "NIGHT").forEach { (value, label) ->
+                                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent).clickable { skyMode = value; preferences.edit().putString("sky_mode", value).apply() }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
+                                                Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        listOf("daynight" to "DAY & NIGHT", "all" to "ALL", "ask" to "ASK").forEach { (value, label) ->
-                                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent).clickable { skyMode = value; preferences.edit().putString("sky_mode", value).apply() }.padding(vertical = 13.dp, horizontal = 1.dp), contentAlignment = Alignment.Center) {
+                                        listOf("daynight" to "DAY & NIGHT", "ask" to "ASK EVERY TIME").forEach { (value, label) ->
+                                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent).clickable { skyMode = value; preferences.edit().putString("sky_mode", value).apply() }.padding(vertical = 13.dp), contentAlignment = Alignment.Center) {
                                                 Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                                             }
                                         }
                                     }
-                                    Text("Day & Night exports noon and midnight. All exports all four snapshots. Ask lets you choose when converting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-                                } else {
+                                    Text("Day & Night exports both snapshots. Ask every time lets you choose Day, Night or both during conversion.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text("ANIMATION", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                     Text("Block animation", fontWeight = FontWeight.SemiBold)
-                                    Text("When off, non-vanilla animated block textures are frozen on their first frame. Vanilla animations such as fire, water and lava remain animated.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                    Text("When OFF, non-vanilla animated block textures are frozen on their first frame. Vanilla animations such as fire, water and lava remain animated.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         listOf(false to "OFF", true to "ON").forEach { (value, label) ->
                                             Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (blockAnimationEnabled == value) Color(0xFF19C900) else Color.Transparent).clickable { blockAnimationEnabled = value; preferences.edit().putBoolean("block_animation", value).apply() }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
@@ -293,6 +288,21 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
+                                }
+                            }
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("INVENTORY", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    Text("Inventory layout", fontWeight = FontWeight.SemiBold)
+                                    Text("Choose how container screens such as chests, furnaces and crafting tables are ported.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        listOf("bedrock" to "BEDROCK", "java" to "JAVA").forEach { (value, label) ->
+                                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (inventoryLayout == value) Color(0xFF19C900) else Color.Transparent).clickable { inventoryLayout = value; preferences.edit().putString("inventory_layout", value).apply() }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                                                Text(label, color = if (inventoryLayout == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                    Text(if (inventoryLayout == "bedrock") "Uses the current Bedrock-native container layout." else "Uses Swim Porter-style Java container screens. Menu buttons remain unchanged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                 }
                             }
                         }
