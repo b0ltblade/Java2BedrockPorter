@@ -321,26 +321,15 @@ class MainActivity : ComponentActivity() {
                     if (choose) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { launchSave("sunrise") }, enabled = detectedSky.sunrise) { Text("Sunrise") }
-                                TextButton(onClick = { launchSave("noon") }, enabled = detectedSky.noon) { Text("Noon") }
+                                TextButton(onClick = { launchSave("day") }, enabled = detectedSky.day) { Text("Day") }
+                                TextButton(onClick = { launchSave("night") }, enabled = detectedSky.night) { Text("Night") }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { launchSave("sunset") }, enabled = detectedSky.sunset) { Text("Sunset") }
-                                TextButton(onClick = { launchSave("midnight") }, enabled = detectedSky.midnight) { Text("Midnight") }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { launchSave("daynight") }, enabled = detectedSky.noon || detectedSky.midnight) { Text("Day & Night") }
-                                TextButton(onClick = { launchSave("all") }, enabled = detectedSky.any) { Text("All") }
-                            }
+                            TextButton(onClick = { launchSave("daynight") }, enabled = detectedSky.day && detectedSky.night) { Text("Day & Night") }
                         }
-                    } else {
-                        TextButton(onClick = { launchSave(activeSkyChoice) }) { Text("Yes") }
-                    }
+                    } else TextButton(onClick = { launchSave(activeSkyChoice) }) { Text("Yes") }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
-                        if (choose) skyPromptType = "" else launchSave("none")
-                    }) { Text(if (choose) "Cancel" else "No") }
+                    TextButton(onClick = { if (choose) skyPromptType = "" else launchSave("none") }) { Text(if (choose) "Cancel" else "No") }
                 }
             )
         }
