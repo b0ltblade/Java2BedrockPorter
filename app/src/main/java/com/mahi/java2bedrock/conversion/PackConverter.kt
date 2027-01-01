@@ -1281,16 +1281,14 @@ object PackConverter {
         fun hasSourceTexture(fileName: String): Boolean {
             val bytes = files["${root}assets/minecraft/textures/gui/container/$fileName"] ?: return false
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
-            val visible = hasVisiblePixel(bitmap)
             bitmap.recycle()
-            return visible
+            return true
         }
         fun hasUiTexture(name: String): Boolean {
             val bytes = bedrock["textures/gui/newgui/$name.png"] ?: return false
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
-            val visible = hasVisiblePixel(bitmap)
             bitmap.recycle()
-            return visible
+            return true
         }
         fun removeRecursively(value: Any?, keysToRemove: Set<String>) {
             when (value) {
@@ -1722,9 +1720,8 @@ object PackConverter {
         fun hasJavaTexture(fileName: String): Boolean {
             val bytes = bedrock["textures/gui/newgui/${fileName.removeSuffix(".png")}.png"] ?: return false
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
-            val visible = hasVisiblePixel(bitmap)
             bitmap.recycle()
-            return visible
+            return true
         }
 
         fun patchFallbackPanel(
@@ -1741,7 +1738,7 @@ object PackConverter {
                 .put("$" + "background_images", "b0ltblade.fallback_cell"))
             json.put("namespace", namespace)
             bedrock[screenPath] = json.toString(2).toByteArray(Charsets.UTF_8)
-            warnings += "No visible Java background for $namespace; native screen controls were retained with reference-style fallback panel/slots."
+            warnings += "No Java background texture for $namespace; native screen controls were retained with reference-style fallback panel/slots."
         }
 
         if (!hasJavaTexture("cartography_table.png")) {
