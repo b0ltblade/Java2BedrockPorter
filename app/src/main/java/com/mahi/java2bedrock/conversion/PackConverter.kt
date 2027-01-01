@@ -1234,7 +1234,7 @@ object PackConverter {
         bedrock: MutableMap<String, ByteArray>
     ): Int {
         var copied = 0
-        val sourcePrefix = "${root}assets/minecraft/textures/ui/packs_java/"
+        val sourcePrefix = "${root}assets/minecraft/textures/gui/container/"
         for ((path, bytes) in files) {
             if (!path.startsWith(sourcePrefix)) continue
             val relative = path.removePrefix(sourcePrefix)
@@ -3584,7 +3584,7 @@ object PackConverter {
         files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>, swimAssetsZip: ByteArray?
     ): Int {
-        val sourcePrefix = "\${root}assets/minecraft/textures/gui/container/"
+        val sourcePrefix = "${root}assets/minecraft/textures/gui/container/"
         val sourceContainers = files.filterKeys { it.startsWith(sourcePrefix) }
         if (swimAssetsZip == null) {
             warnings += "Swim Porter UI support assets were not bundled; Java inventory layout could not be installed."
@@ -3627,7 +3627,7 @@ object PackConverter {
         if (generic != null) {
             bedrock["assets/uidx/textures/gui/container/generic_54.png"] = generic
             bedrock["assets/uidx/textures/gui/container/ender_chest.png"] = generic
-            if (!archive.keys.any { it.startsWith("assets/container/") }) bedrock["assets/uidx/textures/gui/container/small_chest.png"] = generic
+            bedrock["assets/uidx/textures/gui/container/small_chest.png"] = generic
         } else {
             copyPrefix("assets/container/", "assets/minecraft/textures/gui/container/")
         }
@@ -3640,7 +3640,7 @@ object PackConverter {
                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
                 val dimension = intArrayOf(256, 512, 1024, 2048, 4096, 8192).minBy { kotlin.math.abs(it - maxOf(bitmap.width, bitmap.height)) }
                 bitmap.recycle()
-                updated = updated.replace("\\"$\${fileName}_resolution\\": \\"256x\\",", "\\"$\${fileName}_resolution\\": \\"\${dimension}x\\",")
+                updated = updated.replace("\"\$${fileName}_resolution\": \"256x\",", "\"\$${fileName}_resolution\": \"${dimension}x\",")
             }
             bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
         } else warnings += "Swim UI archive is missing ui/_global_variables.json; container texture resolution variables may not be updated."
@@ -3657,7 +3657,7 @@ object PackConverter {
         )
         val remove = bedrock.keys.filter { path ->
             val segments = path.split('/')
-            segments.any { it in obsoleteFolders } ||
+            segments.any { it in obsoleteFolders && (it != "container" || removeContainer) } ||
                 (segments.contains("gui") && segments.contains("resource_packs")) ||
                 (segments.contains("textures") && segments.contains("effect"))
         }
