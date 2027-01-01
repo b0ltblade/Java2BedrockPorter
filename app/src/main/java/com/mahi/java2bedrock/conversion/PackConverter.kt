@@ -296,102 +296,40 @@ object PackConverter {
      * Modern grass_block_* names are normalized in convertTextures(); legacy
      * grass_* names already use the canonical paths below.
      */
-    private fun applyGrassTextureCompatibility(
-        bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>
-    ): Int {
-        val dirtBytes = bedrock["textures/blocks/dirt.png"] ?: return 0
-        val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"] ?: return 0
-
-        fun encodeTga(width: Int, height: Int, pixels: IntArray): ByteArray {
-            val output = ByteArray(18 + width * height * 4)
-            output[2] = 2
-            output[12] = (width and 0xff).toByte()
-            output[13] = ((width ushr 8) and 0xff).toByte()
-            output[14] = (height and 0xff).toByte()
-            output[15] = ((height ushr 8) and 0xff).toByte()
-            output[16] = 32
-            output[17] = 0x28
-            var at = 18
-            for (pixel in pixels) {
-                output[at++] = (pixel and 0xff).toByte()
-                output[at++] = ((pixel ushr 8) and 0xff).toByte()
-                output[at++] = ((pixel ushr 16) and 0xff).toByte()
-                output[at++] = ((pixel ushr 24) and 0xff).toByte()
-            }
-            return output
-        }
-
-        fun sideOverlayTga(overlayData: ByteArray, baseData: ByteArray): ByteArray? {
-            val overlay = BitmapFactory.decodeByteArray(overlayData, 0, overlayData.size) ?: return null
-            val base = BitmapFactory.decodeByteArray(baseData, 0, baseData.size) ?: run {
-                overlay.recycle()
-                return null
-            }
-            try {
-                val width = base.width
-                val height = base.height
-                val basePixels = IntArray(width * height)
-                val overlayPixels = IntArray(overlay.width * overlay.height)
-                base.getPixels(basePixels, 0, width, 0, 0, width, height)
-                overlay.getPixels(overlayPixels, 0, overlay.width, 0, 0, overlay.width, overlay.height)
-
-                val outputPixels = IntArray(basePixels.size)
-                for (y in 0 until height) {
-                    // Nearest-neighbor resize, matching Swim Porter's overlay scaling.
-                    val sourceY = (y * overlay.height / height).coerceIn(0, overlay.height - 1)
-                    for (x in 0 until width) {
-                        val index = y * width + x
-                        val sourceX = (x * overlay.width / width).coerceIn(0, overlay.width - 1)
-                        val basePixel = basePixels[index]
-                        val overlayPixel = overlayPixels[sourceY * overlay.width + sourceX]
-
-                        val baseA = if (android.graphics.Color.alpha(basePixel) == 0) 0 else 1
-                        val overlayA = android.graphics.Color.alpha(overlayPixel)
-                        val retainedBaseA = (baseA * (255 - overlayA) + 127) / 255
-                        val outA = overlayA + retainedBaseA
-                        if (outA == 0) {
-                            outputPixels[index] = 0
-                        } else {
-                            fun compositeChannel(shift: Int): Int {
-                                val foreground = (overlayPixel ushr shift) and 0xff
-                                val background = (basePixel ushr shift) and 0xff
-                                val numerator = foreground * overlayA + background * retainedBaseA
-                                return ((numerator + outA / 2) / outA).coerceIn(0, 255)
-                            }
-                            outputPixels[index] =
-                                (outA shl 24) or
-                                (compositeChannel(16) shl 16) or
-                                (compositeChannel(8) shl 8) or
-                                compositeChannel(0)
-                        }
-                    }
+    /** Convert the source pack grass-side image to Bedrock TGA without substituting generic dirt. */
+    private fun applyGrassTextureCompatibility(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        val sourceBytes = bedrock["textures/blocks/grass_side.png"] ?: return 0
+        val bitmap = BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size)
+        if (bitmap == null) { warnings += "The source pack grass_side texture could not be decoded; its PNG was retained."; return 0 }
+        try {
+            fun toTga(image: Bitmap): ByteArray {
+                val width = image.width; val height = image.height
+                val pixels = IntArray(width * height); image.getPixels(pixels, 0, width, 0, 0, width, height)
+                val out = ByteArray(18 + width * height * 4)
+                out[2] = 2; out[12] = (width and 255).toByte(); out[13] = (width ushr 8).toByte()
+                out[14] = (height and 255).toByte(); out[15] = (height ushr 8).toByte(); out[16] = 32; out[17] = 0x28
+                var at = 18
+                for (pixel in pixels) {
+                    out[at++] = (pixel and 255).toByte()
+                    out[at++] = ((pixel ushr 8) and 255).toByte()
+                    out[at++] = ((pixel ushr 16) and 255).toByte()
+                    out[at++] = ((pixel ushr 24) and 255).toByte()
                 }
-                return encodeTga(width, height, outputPixels)
-            } finally {
-                overlay.recycle()
-                base.recycle()
+                return out
             }
-        }
-
-        val grassSideTga = sideOverlayTga(overlayBytes, dirtBytes)
-        if (grassSideTga == null) {
-            warnings += "Swim-style grass-side conversion was skipped because dirt.png or the grass-side overlay could not be decoded."
-            return 0
-        }
-
-        bedrock["textures/blocks/grass_side.tga"] = grassSideTga
-        bedrock.remove("textures/blocks/grass_side.png")
-
-        // Swim Porter creates the snowy-side TGA from the same dirt + overlay
-        // composite and removes the legacy Java snowed-side PNG.
-        val snowySideTga = sideOverlayTga(overlayBytes, dirtBytes)
-        if (snowySideTga != null) {
-            bedrock["textures/blocks/grass_side_snow.tga"] = snowySideTga
-            bedrock.remove("textures/blocks/grass_side_snowed.png")
-        }
-
-        return if (snowySideTga != null) 2 else 1
+            bedrock["textures/blocks/grass_side.tga"] = toTga(bitmap)
+            bedrock.remove("textures/blocks/grass_side.png")
+            val snowBytes = bedrock["textures/blocks/grass_side_snowed.png"]
+            if (snowBytes != null) {
+                val snow = BitmapFactory.decodeByteArray(snowBytes, 0, snowBytes.size)
+                if (snow != null) {
+                    bedrock["textures/blocks/grass_side_snow.tga"] = toTga(snow)
+                    bedrock.remove("textures/blocks/grass_side_snowed.png")
+                    snow.recycle()
+                }
+            }
+            return 1
+        } finally { bitmap.recycle() }
     }
 
     private data class JavaAnimationFrame(val index: Int, val duration: Int)
@@ -3296,7 +3234,7 @@ object PackConverter {
      * Porter's BuildCubemap algorithm. It intentionally chooses one primary
      * sky image; timed overlays/blending rules need a separate Bedrock design.
      */
-    data class SkyAvailability(val sunrise: Boolean, val noon: Boolean, val sunset: Boolean, val midnight: Boolean) { val day get() = sunrise || noon || sunset; val night get() = midnight; val any get() = day || night }
+    data class SkyAvailability(val day: Boolean, val night: Boolean) { val any get() = day || night }
 
     /** Scans recognized OptiFine/MCPatcher sky paths without extracting image data. */
     private data class SkyLayerSpec(val sourcePath: String, val index: Int, val values: Map<String, String>, val fallbackPhase: String? = null)
@@ -3391,10 +3329,12 @@ object PackConverter {
             }
         }
         val layers = readSkyLayers(files, inferSkyRoot(files.keys))
-        if (layers.isEmpty()) return SkyAvailability(false, false, false, false)
+        if (layers.isEmpty()) return SkyAvailability(false, false)
         val warnings = linkedSetOf<String>()
         fun available(time: Int) = layers.any { files.containsKey(it.sourcePath) && skyLayerBrightness(it, time, warnings) > 0f }
-        return SkyAvailability(available(360), available(720), available(1080), available(0))
+        val fallbackDay = layers.any { it.fallbackPhase == "day" && files.containsKey(it.sourcePath) }
+        val fallbackNight = layers.any { it.fallbackPhase == "night" && files.containsKey(it.sourcePath) }
+        return SkyAvailability(available(720) || fallbackDay, available(0) || fallbackNight)
     }
     private fun convertSky(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>, selection: String, manifestSubpacks: JSONArray): Int {
         val layers = readSkyLayers(files, root)
@@ -3403,15 +3343,9 @@ object PackConverter {
             return 0
         }
         val phases = when (selection) {
-            "sunrise" -> listOf("sunrise" to 360)
-            "noon" -> listOf("noon" to 720)
-            "sunset" -> listOf("sunset" to 1080)
-            "midnight" -> listOf("midnight" to 0)
-            "daynight" -> listOf("noon" to 720, "midnight" to 0)
-            "all" -> listOf("sunrise" to 360, "noon" to 720, "sunset" to 1080, "midnight" to 0)
-            "day" -> listOf("noon" to 720)
-            "night" -> listOf("midnight" to 0)
-            "both" -> listOf("noon" to 720, "midnight" to 0)
+            "day" -> listOf("day" to 720)
+            "night" -> listOf("night" to 0)
+            "daynight", "both" -> listOf("day" to 720, "night" to 0)
             else -> emptyList()
         }
         if (phases.isEmpty()) return 0
@@ -3448,10 +3382,8 @@ object PackConverter {
         if (subpacks) rendered.forEachIndexed { index, item ->
             val phaseName = item.first.replaceFirstChar { it.uppercase() }
             val displayName = when (item.first) {
-                "sunrise" -> "§l§6Sunrise §bSky"
-                "noon" -> "§l§eDay §bSky"
-                "sunset" -> "§l§6Sunset §bSky"
-                "midnight" -> "§l§8Night §bSky"
+                "day" -> "§l§eDay §bSky"
+                "night" -> "§l§8Night §bSky"
                 else -> "$phaseName Sky"
             }
             manifestSubpacks.put(JSONObject().put("folder_name", phaseName + "Sky").put("name", displayName).put("memory_tier", index))
