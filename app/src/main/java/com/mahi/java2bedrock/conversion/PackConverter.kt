@@ -308,6 +308,8 @@ object PackConverter {
      */
     /** Convert the source pack grass-side image to Bedrock TGA without substituting generic dirt. */
     private fun applyGrassTextureCompatibility(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
+        val grassTop = bedrock["textures/blocks/grass_top.png"]
+        if (grassTop != null) bedrock["textures/blocks/grass_carried_top.png"] = grassTop.copyOf()
         val dirtBytes = bedrock["textures/blocks/dirt.png"] ?: return 0
         val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"] ?: return 0
         val dirt = BitmapFactory.decodeByteArray(dirtBytes, 0, dirtBytes.size)
@@ -348,8 +350,6 @@ object PackConverter {
                     snow.recycle()
                 }
             }
-            val grassTop = bedrock["textures/blocks/grass_top.png"]
-            if (grassTop != null) bedrock["textures/blocks/grass_carried_top.png"] = grassTop.copyOf()
             return 1
         } finally {
             dirt.recycle()
@@ -2400,7 +2400,7 @@ object PackConverter {
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
     ): Int {
-        val prefix = "\${root}assets/minecraft/textures/models/armor/"
+        val prefix = "${root}assets/minecraft/textures/models/armor/"
         val mappings = mapOf(
             "chainmail_layer_1.png" to "chain_1.png",
             "chainmail_layer_2.png" to "chain_2.png",
