@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "0.2.39" // Day/night sky settings, Swim inventory layout and cleanup
+        versionCode = 41
+        versionName = "0.2.40" // Dedicated Java layout resources and cleanup
     }
     buildFeatures { compose = true }
     compileOptions {
