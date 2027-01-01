@@ -73,6 +73,8 @@ class MainActivity : ComponentActivity() {
         var resultSummary by remember { mutableStateOf("") }
         var screen by remember { mutableStateOf("home") }
         var skyMode by remember { mutableStateOf(preferences.getString("sky_mode", "daynight")?.let { if (it == "both") "daynight" else it } ?: "daynight") }
+        var blockAnimationEnabled by remember { mutableStateOf(preferences.getBoolean("block_animation", true)) }
+        var customizationTab by remember { mutableStateOf("sky") }
         var skyPromptType by remember { mutableStateOf("") }
         var detectedSky by remember { mutableStateOf(PackConverter.SkyAvailability(false, false, false, false)) }
         var activeSkyChoice by remember { mutableStateOf("both") }
@@ -105,7 +107,7 @@ class MainActivity : ComponentActivity() {
                             input.use { source -> output.use { destination ->
                                 val guiBase = assets.open("gui.png").use { it.readBytes() }
                                 val portingUi = assets.open("Porting_resources.zip").use { it.readBytes() }
-                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice)
+                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled)
                             } }
                         }
                         resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " wearable armor textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
@@ -125,10 +127,10 @@ class MainActivity : ComponentActivity() {
                 .replace(Regex("§."), "")
                 .replace(Regex("[^\\p{L}\\p{N} _-]"), "")
                 .trim()
-                .replace(Regex("\\s+"), "_")
-                .ifBlank { "Java_Resource_Pack" }
+                .replace(Regex("\\s+"), " ")
+                .ifBlank { "Java Resource Pack" }
             skyPromptType = ""
-            savePack.launch(fileName + ".mcpack")
+            savePack.launch(fileName + " [Bedrock].mcpack")
         }
 
         fun beginConversion() {
