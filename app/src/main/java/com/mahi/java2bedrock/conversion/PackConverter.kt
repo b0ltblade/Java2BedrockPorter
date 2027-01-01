@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", swimAssetsZip: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -97,20 +97,27 @@ object PackConverter {
         val potionTextureCount = generatePotionVariants(bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
         val bedTextureCount = convertBedTextures(files, root, bedrock, warnings)
-        val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
-        applyContainerFamilyAliases(bedrock)
-        val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        val portingUiCount: Int
+        val containerUiCount: Int
+        var adaptiveContainerUiCount = 0
+        var fallbackUiCount = 0
+        if (inventoryLayout == "java") {
+            containerUiCount = convertSwimContainerUi(files, root, bedrock, warnings, swimAssetsZip)
+            portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        } else {
+            containerUiCount = convertContainerUi(files, root, bedrock, warnings)
+            applyContainerFamilyAliases(bedrock)
+            portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+            applyFurnaceFamilyScreenAliases(bedrock)
+            applyReferenceFallbackScreens(files, root, bedrock, warnings)
+            adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
+            removeCustomVillagerUi(bedrock)
+            applyReferenceContainerPatches(bedrock, warnings)
+            fallbackUiCount = ensureGenericContainerAssets(bedrock)
+        }
         val splashCount = convertSplashes(files, root, bedrock, warnings)
-        applyFurnaceFamilyScreenAliases(bedrock)
         val aliasedPackUiCount = aliasPackUiTextures(files, root, bedrock)
         val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
-        // Use the reference pack's minimal native-screen overrides only when the
-        // Java pack does not provide that container's background.
-        applyReferenceFallbackScreens(files, root, bedrock, warnings)
-        val adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
-        removeCustomVillagerUi(bedrock)
-        applyReferenceContainerPatches(bedrock, warnings)
-        val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
         val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarLayerCount + aliasedPackUiCount + adaptiveContainerUiCount
@@ -143,7 +150,7 @@ object PackConverter {
             warnings += "Sound files were found but none could be mapped to a supported OGG sound definition."
         }
 
-        removeObsoleteJavaAssets(bedrock)
+        removeObsoleteJavaAssets(bedrock, inventoryLayout == "bedrock")
         val packName = requestedName.ifBlank { "Converted Java Pack" }
         bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
         bedrock["conversion_report.txt"] = buildString {
@@ -3572,7 +3579,77 @@ object PackConverter {
     }
 
     /** Remove Java-only folders that have no Bedrock resource-pack role. */
-    private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>) {
+    /** Swim Porter-style Java container UI; no Bedrock-layout fallback panels or aliases. */
+    private fun convertSwimContainerUi(
+        files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>, swimAssetsZip: ByteArray?
+    ): Int {
+        val sourcePrefix = "\${root}assets/minecraft/textures/gui/container/"
+        val sourceContainers = files.filterKeys { it.startsWith(sourcePrefix) }
+        if (swimAssetsZip == null) {
+            warnings += "Swim Porter UI support assets were not bundled; Java inventory layout could not be installed."
+            return 0
+        }
+        val archive = linkedMapOf<String, ByteArray>()
+        ZipInputStream(swimAssetsZip.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory) safePath(entry.name)?.let { archive[it] = zip.readBytesBounded(MAX_UNCOMPRESSED.toLong()) }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        fun copyPrefix(source: String, target: String) {
+            archive.filterKeys { it.startsWith(source) }.forEach { (path, bytes) ->
+                val suffix = path.removePrefix(source)
+                if (suffix.isNotEmpty()) bedrock[target + suffix] = bytes
+            }
+        }
+        copyPrefix("ui/", "ui/")
+        copyPrefix("textures_uidx/uidx/", "textures/uidx/")
+        copyPrefix("recipe_book/", "assets/uidx/textures/gui/container/recipe_book/")
+        copyPrefix("container/creative_inventory/", "assets/minecraft/textures/gui/container/creative_inventory/")
+        for ((path, bytes) in sourceContainers) {
+            val relative = path.removePrefix(sourcePrefix)
+            if (relative.isBlank() || !relative.endsWith(".png", true)) continue
+            val fileName = relative.substringAfterLast('/').let { if (it == "blast_furnace.png" || it == "smoker.png") "furnace.png" else it }
+            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            if (bitmap == null) { warnings += "Swim Java inventory layout could not decode container texture '$relative'."; continue }
+            try {
+                val dimensions = intArrayOf(256, 512, 1024, 2048, 4096, 8192)
+                val dimension = dimensions.minBy { kotlin.math.abs(it - maxOf(bitmap.width, bitmap.height)) }
+                val output = if (bitmap.width == dimension && bitmap.height == dimension) bitmap else Bitmap.createScaledBitmap(bitmap, dimension, dimension, false)
+                bedrock["assets/minecraft/textures/gui/container/$fileName"] = encodePng(output)
+                if (output !== bitmap) output.recycle()
+            } finally { bitmap.recycle() }
+        }
+        val generic = sourceContainers[sourcePrefix + "generic_54.png"]
+        if (generic != null) {
+            bedrock["assets/uidx/textures/gui/container/generic_54.png"] = generic
+            bedrock["assets/uidx/textures/gui/container/ender_chest.png"] = generic
+            if (!archive.keys.any { it.startsWith("assets/container/") }) bedrock["assets/uidx/textures/gui/container/small_chest.png"] = generic
+        } else {
+            copyPrefix("assets/container/", "assets/minecraft/textures/gui/container/")
+        }
+        val globalPath = "ui/_global_variables.json"
+        val global = bedrock[globalPath]?.toString(Charsets.UTF_8)
+        if (global != null) {
+            var updated = global
+            for ((path, bytes) in sourceContainers) {
+                val fileName = path.substringAfterLast('/').removeSuffix(".png").let { if (it == "blast_furnace" || it == "smoker") "furnace" else it }
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+                val dimension = intArrayOf(256, 512, 1024, 2048, 4096, 8192).minBy { kotlin.math.abs(it - maxOf(bitmap.width, bitmap.height)) }
+                bitmap.recycle()
+                updated = updated.replace("\\"$\${fileName}_resolution\\": \\"256x\\",", "\\"$\${fileName}_resolution\\": \\"\${dimension}x\\",")
+            }
+            bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
+        } else warnings += "Swim UI archive is missing ui/_global_variables.json; container texture resolution variables may not be updated."
+        if (sourceContainers.isEmpty()) warnings += "No Java container textures were found; Swim's default UI assets were installed."
+        return sourceContainers.size
+    }
+
+
+    private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>, removeContainer: Boolean) {
         val obsoleteFolders = setOf(
             "particles", "forcefield", "server_selection", "book", "demo_background",
             "stream_indicator", "spectator_widgets", "title", "presets", "container",
