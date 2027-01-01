@@ -208,7 +208,7 @@ object PackConverter {
             val category = parts[3]
             val tail = parts.drop(4).joinToString("/")
             val fileName = parts.last()
-            if (namespace == "minecraft" && category == "entity" && tail.startsWith("equipment/")) continue
+            if (namespace == "minecraft" && category == "entity" && (tail.startsWith("equipment/humanoid/") || tail.startsWith("equipment/humanoid_leggings/"))) continue
             if (namespace == "minecraft" && category in setOf("item", "items") && fileName in setOf(
                     "leather_helmet.png", "leather_helmet_overlay.png",
                     "leather_chestplate.png", "leather_chestplate_overlay.png",
@@ -2419,7 +2419,8 @@ object PackConverter {
         for ((javaName, bedrockName) in materials) for (layer in 1..2) {
             val oldPath = "models/armor/${javaName}_layer_${layer}.png"
             val folder = if (layer == 1) "entity/equipment/humanoid/" else "entity/equipment/humanoid_leggings/"
-            val modernPath = folder + javaName + ".png"
+            val modernFile = if (javaName == "turtle") "turtle_scute.png" else javaName + ".png"
+            val modernPath = folder + modernFile
             val bytes = source(oldPath, modernPath) ?: continue
             val target = "textures/models/armor/${bedrockName}_${layer}.png"
             if (bedrock.putIfAbsent(target, bytes) == null) copied++ else warnings += "Armor texture collision at ${bedrockName}_${layer}.png; the first file was kept."
