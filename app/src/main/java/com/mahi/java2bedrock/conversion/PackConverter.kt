@@ -3280,127 +3280,180 @@ object PackConverter {
     data class SkyAvailability(val day: Boolean, val night: Boolean)
 
     /** Scans recognized OptiFine/MCPatcher sky paths without extracting image data. */
+    private data class SkyLayerSpec(val sourcePath: String, val index: Int, val values: Map<String, String>, val fallbackPhase: String? = null)
+    private fun skyPrefixes(root: String) = listOf(root + "assets/minecraft/optifine/sky/world0/", root + "assets/minecraft/mcpatcher/sky/world0/")
+    private fun parseSkyProperties(bytes: ByteArray): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        bytes.toString(Charsets.UTF_8).lineSequence().forEach { raw ->
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("!")) return@forEach
+            val split = line.indexOf('=').takeIf { it >= 0 } ?: line.indexOf(':')
+            if (split > 0) result[line.substring(0, split).trim()] = line.substring(split + 1).trim()
+        }
+        return result
+    }
+    private fun resolveSkySource(propertiesPath: String, index: Int, values: Map<String, String>, root: String): String {
+        val raw = values["source"]?.trim()?.replace('\\', '/')?.takeIf { it.isNotEmpty() } ?: propertiesPath.substringBeforeLast('/') + "/sky" + index + ".png"
+        val candidate = when {
+            raw.startsWith("~/") -> root + "assets/minecraft/optifine/" + raw.removePrefix("~/")
+            raw.startsWith("./") -> propertiesPath.substringBeforeLast('/') + "/" + raw.removePrefix("./")
+            raw.contains(':') -> root + "assets/" + raw.substringBefore(':') + "/" + raw.substringAfter(':').removePrefix("/")
+            else -> root + "assets/minecraft/" + raw.removePrefix("/")
+        }.replace("//", "/")
+        return if (candidate.endsWith(".png", true)) candidate else "$candidate.png"
+    }
+    private fun readSkyLayers(files: Map<String, ByteArray>, root: String): List<SkyLayerSpec> {
+        val prefixes = skyPrefixes(root)
+        val properties = files.keys.filter { path -> prefixes.any { path.startsWith(it) } && Regex("sky[0-9]+\\.properties$", RegexOption.IGNORE_CASE).containsMatchIn(path.substringAfterLast('/')) }
+            .sortedBy { Regex("sky([0-9]+)\\.properties$", RegexOption.IGNORE_CASE).find(it.substringAfterLast('/'))?.groupValues?.get(1)?.toIntOrNull() ?: Int.MAX_VALUE }
+        if (properties.isNotEmpty()) return properties.mapNotNull { path ->
+            val index = Regex("sky([0-9]+)\\.properties$", RegexOption.IGNORE_CASE).find(path.substringAfterLast('/'))?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
+            val values = parseSkyProperties(files[path] ?: return@mapNotNull null)
+            SkyLayerSpec(resolveSkySource(path, index, values, root), index, values)
+        }
+        return files.keys.filter { path -> prefixes.any { path.startsWith(it) } && path.endsWith(".png", true) }.sorted().mapNotNull { path ->
+            val name = path.substringAfterLast('/').substringBeforeLast('.')
+            val phase = when { name.startsWith("cloud", true) -> "day"; name.startsWith("starfield", true) -> "night"; else -> null } ?: return@mapNotNull null
+            SkyLayerSpec(path, 0, emptyMap(), phase)
+        }
+    }
+    private fun parseSkyTime(value: String?): Int? {
+        if (value == null) return null
+        val m = Regex("^\\s*(\\d{1,2}):(\\d{2})\\s*$").matchEntire(value) ?: return null
+        val h = m.groupValues[1].toIntOrNull() ?: return null
+        val min = m.groupValues[2].toIntOrNull() ?: return null
+        if (h !in 0..23 || min !in 0..59) return null
+        return h * 60 + min
+    }
+    private fun skyClockwise(from: Int, to: Int) = (to - from + 1440) % 1440
+    private fun skyFade(values: Map<String, String>, time: Int, warnings: MutableSet<String>): Float {
+        val start = parseSkyTime(values["startFadeIn"]); val full = parseSkyTime(values["endFadeIn"]); val end = parseSkyTime(values["endFadeOut"])
+        if (start == null && full == null && end == null) return 1f
+        if (start == null || full == null || end == null) { warnings += "An OptiFine sky layer has incomplete/invalid fade times; it was treated as always visible."; return 1f }
+        val inLength = skyClockwise(start, full); val outLength = skyClockwise(full, end)
+        if (inLength == 0 || outLength == 0) { warnings += "An OptiFine sky layer has zero-length fade times; it was treated as always visible."; return 1f }
+        val outStart = (full + outLength / 2) % 1440
+        val fromStart = skyClockwise(start, time)
+        if (fromStart <= inLength) return fromStart.toFloat() / inLength
+        if (skyClockwise(full, time) <= skyClockwise(full, outStart)) return 1f
+        val fromOut = skyClockwise(outStart, time)
+        if (fromOut <= skyClockwise(outStart, end)) return 1f - fromOut.toFloat() / skyClockwise(outStart, end).coerceAtLeast(1)
+        return 0f
+    }
+    private fun skyLayerBrightness(spec: SkyLayerSpec, time: Int, warnings: MutableSet<String>): Float {
+        spec.fallbackPhase?.let { return if ((it == "day" && time == 720) || (it == "night" && time == 0)) 1f else 0f }
+        val weather = spec.values["weather"]?.split(Regex("\\s+"))?.filter(String::isNotBlank)
+        if (weather != null && "clear" !in weather) return 0f
+        val days = spec.values["days"]
+        if (days != null && days.split(Regex("\\s+")).none { it == "0" || it.startsWith("0-") || it.endsWith("-0") }) return 0f
+        if (spec.values.containsKey("biomes") || spec.values.containsKey("heights")) warnings += "OptiFine biome/height sky conditions cannot be evaluated without a target world location; affected layers were included."
+        return skyFade(spec.values, time, warnings)
+    }
+    private fun inferSkyRoot(paths: Set<String>): String {
+        val path = paths.firstOrNull { "/assets/minecraft/optifine/sky/world0/" in it || "/assets/minecraft/mcpatcher/sky/world0/" in it }
+            ?: paths.firstOrNull { it.startsWith("assets/minecraft/optifine/sky/world0/") || it.startsWith("assets/minecraft/mcpatcher/sky/world0/") } ?: return ""
+        val at = path.indexOf("assets/")
+        return if (at > 0) path.substring(0, at) else ""
+    }
     fun detectSkyAvailability(input: InputStream): SkyAvailability {
-        val paths = linkedSetOf<String>()
+        val files = linkedMapOf<String, ByteArray>()
         ZipInputStream(input).use { zip ->
             var entry = zip.nextEntry
             while (entry != null) {
-                if (!entry.isDirectory) paths += entry.name.replace('\\', '/')
-                zip.closeEntry()
-                entry = zip.nextEntry
+                if (!entry.isDirectory) {
+                    val name = entry.name.replace('\\', '/')
+                    if (name.endsWith(".properties", true) || name.endsWith(".png", true)) {
+                        val out = ByteArrayOutputStream(); val buffer = ByteArray(8192)
+                        while (true) { val n = zip.read(buffer); if (n <= 0) break; if (out.size() + n > 32 * 1024 * 1024) break; out.write(buffer, 0, n) }
+                        files[name] = out.toByteArray()
+                    }
+                }
+                zip.closeEntry(); entry = zip.nextEntry
             }
         }
-        val worldSkyPngs = paths.filter { path ->
-            path.endsWith(".png", true) &&
-                ("/assets/minecraft/mcpatcher/sky/world0/" in path ||
-                 "/assets/minecraft/optifine/sky/world0/" in path ||
-                 path.startsWith("assets/minecraft/mcpatcher/sky/world0/") ||
-                 path.startsWith("assets/minecraft/optifine/sky/world0/"))
-        }
-        return SkyAvailability(
-            day = worldSkyPngs.any { it.substringAfterLast('/').substringBeforeLast('.').startsWith("cloud", true) },
-            night = worldSkyPngs.any { it.substringAfterLast('/').substringBeforeLast('.').startsWith("starfield", true) }
-        )
+        val layers = readSkyLayers(files, inferSkyRoot(files.keys))
+        if (layers.isEmpty()) return SkyAvailability(false, false)
+        val warnings = linkedSetOf<String>()
+        fun available(time: Int) = layers.any { files.containsKey(it.sourcePath) && skyLayerBrightness(it, time, warnings) > 0f }
+        return SkyAvailability(available(720), available(0))
     }
-
-    /**
-     * Converts Swim-style 3x2 sky crosses. cloud* is day and starfield* is night.
-     * Other PNG names remain unclassified. Both phases use Bedrock subpacks.
-     */
-    private fun convertSky(
-        files: Map<String, ByteArray>,
-        root: String,
-        bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>,
-        selection: String,
-        manifestSubpacks: JSONArray
-    ): Int {
-        val prefixes = listOf(
-            root + "assets/minecraft/optifine/sky/world0/",
-            root + "assets/minecraft/mcpatcher/sky/world0/"
-        )
-        val skyFiles = files.keys.filter { path ->
-            prefixes.any { path.startsWith(it) } && path.endsWith(".png", true)
-        }
-        if (skyFiles.isEmpty()) return 0
-        fun kind(path: String): String? {
-            val name = path.substringAfterLast('/').substringBeforeLast('.')
-            return when {
-                name.startsWith("cloud", true) -> "day"
-                name.startsWith("starfield", true) -> "night"
-                else -> null
-            }
-        }
-        val dayFiles = skyFiles.filter { kind(it) == "day" }.sorted()
-        val nightFiles = skyFiles.filter { kind(it) == "night" }.sorted()
-        val unknown = skyFiles.filter { kind(it) == null }
-        if (unknown.isNotEmpty()) warnings += "Unclassified sky images were found (" + unknown.map { it.substringAfterLast('/') }.joinToString() + "); only cloud* (day) and starfield* (night) images are selected."
-        if (dayFiles.size > 1 || nightFiles.size > 1) warnings += "Multiple images were found for one sky phase. The first filename in sorted order is used; OptiFine layer scheduling and blending are not implemented yet."
-        val chosen = mutableListOf<Pair<String, String>>()
-        if ((selection == "day" || selection == "both") && dayFiles.isNotEmpty()) chosen += "day" to dayFiles.first()
-        if ((selection == "night" || selection == "both") && nightFiles.isNotEmpty()) chosen += "night" to nightFiles.first()
-        if (chosen.isEmpty()) {
-            if (unknown.isNotEmpty() && dayFiles.isEmpty() && nightFiles.isEmpty()) warnings += "Sky PNGs were detected, but none matched the day/night filename rules."
+    private fun convertSky(files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>, selection: String, manifestSubpacks: JSONArray): Int {
+        val layers = readSkyLayers(files, root)
+        if (layers.isEmpty()) {
+            if (files.keys.any { path -> skyPrefixes(root).any { path.startsWith(it) } && path.endsWith(".png", true) }) warnings += "Sky PNGs were found, but no numbered OptiFine sky properties or recognized cloud*/starfield* fallback images were found."
             return 0
         }
-        val useSubpacks = chosen.size == 2
-        if (useSubpacks) {
-            manifestSubpacks.put(JSONObject().put("folder_name", "DaySky").put("name", "Day Sky").put("memory_tier", 0))
-            manifestSubpacks.put(JSONObject().put("folder_name", "NightSky").put("name", "Night Sky").put("memory_tier", 1))
+        val phases = when (selection) { "day" -> listOf("day" to 720); "night" -> listOf("night" to 0); "both" -> listOf("day" to 720, "night" to 0); else -> emptyList() }
+        if (phases.isEmpty()) return 0
+        fun render(time: Int): List<Bitmap> {
+            val output = arrayOfNulls<Bitmap>(6)
+            for (spec in layers.sortedBy { it.index }) {
+                val brightness = skyLayerBrightness(spec, time, warnings)
+                if (brightness <= 0f) continue
+                val bytes = files[spec.sourcePath]
+                if (bytes == null) { warnings += "OptiFine sky layer " + spec.index + " references missing source '" + spec.sourcePath.substringAfterLast('/') + "'."; continue }
+                val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false })
+                if (source == null) { warnings += "Could not decode OptiFine sky source '" + spec.sourcePath.substringAfterLast('/') + "'."; continue }
+                val w = source.width / 3; val h = source.height / 2
+                if (w <= 0 || w != h || source.width != w * 3 || source.height != h * 2) { source.recycle(); warnings += "OptiFine sky source '" + spec.sourcePath.substringAfterLast('/') + "' is not a valid 3x2 cubemap cross."; continue }
+                if (spec.values["rotate"]?.equals("false", true) != true && (spec.values["speed"]?.toFloatOrNull() ?: 1f) != 0f) warnings += "Sky layer " + spec.index + " uses time-based 3D rotation; its orientation is not yet rasterized in this snapshot."
+                val rects = arrayOf(intArrayOf(w*2,0,w,h),intArrayOf(0,h,w,h),intArrayOf(w,h,w,h),intArrayOf(w*2,h,w,h),intArrayOf(w,0,w,h),intArrayOf(0,0,w,h))
+                for (i in 0..5) {
+                    val r = rects[i]; val tile = Bitmap.createBitmap(source,r[0],r[1],r[2],r[3]); val src = IntArray(w*h); tile.getPixels(src,0,w,0,0,w,h); tile.recycle()
+                    val prev = output[i]
+                    val dst = if (prev == null) IntArray(w*h) else IntArray(w*h).also { prev.getPixels(it,0,w,0,0,w,h) }
+                    compositeSkyPixels(dst,src,brightness,spec.values["blend"] ?: "add")
+                    if (prev == null) output[i] = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also { it.setPixels(dst,0,w,0,0,w,h) } else prev.setPixels(dst,0,w,0,0,w,h)
+                }
+                source.recycle()
+            }
+            return output.map { it ?: Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888) }
+        }
+        val rendered = phases.mapNotNull { (phase,time) ->
+            val faces = render(time)
+            if (faces.none { it.width > 16 }) { faces.forEach { it.recycle() }; warnings += "No usable OptiFine sky layers were available for the " + phase + " snapshot."; null } else phase to faces
+        }
+        if (rendered.isEmpty()) return 0
+        val subpacks = rendered.size == 2
+        if (subpacks) {
+            manifestSubpacks.put(JSONObject().put("folder_name","DaySky").put("name","Day Sky").put("memory_tier",0))
+            manifestSubpacks.put(JSONObject().put("folder_name","NightSky").put("name","Night Sky").put("memory_tier",1))
         }
         var written = 0
-        for ((phase, path) in chosen) {
-            val bytes = files[path] ?: continue
-            val options = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }
-            val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-            if (source == null) {
-                warnings += "Could not decode sky image '" + path.substringAfterLast('/') + "'; cubemap generation was skipped."
-                continue
-            }
-            val faceWidth = source.width / 3
-            val faceHeight = source.height / 2
-            if (faceWidth <= 0 || faceHeight <= 0 || faceWidth != faceHeight ||
-                source.width != faceWidth * 3 || source.height != faceHeight * 2) {
-                source.recycle()
-                warnings += "Sky image '" + path.substringAfterLast('/') + "' is not a supported 3x2 square-face cubemap cross."
-                continue
-            }
-            val x = faceWidth
-            val y = faceHeight
-            val rects = arrayOf(
-                intArrayOf(y * 2, 0, y * 2 + x, y),
-                intArrayOf(0, y, x, y * 2),
-                intArrayOf(x, y, x * 2, y * 2),
-                intArrayOf(y * 2, y, y * 2 + x, y * 2),
-                intArrayOf(x, 0, x * 2, y),
-                intArrayOf(0, 0, x, y)
-            )
-            for (i in 0 until 6) {
-                val r = rects[i]
-                var face = Bitmap.createBitmap(source, r[0], r[1], r[2] - r[0], r[3] - r[1])
-                if (i >= 4) {
-                    val flip = Matrix().apply { postScale(-1f, -1f) }
-                    val flipped = Bitmap.createBitmap(face, 0, 0, face.width, face.height, flip, false)
-                    if (flipped !== face) face.recycle()
-                    face = flipped
-                }
-                val output = ByteArrayOutputStream()
-                val ok = face.compress(Bitmap.CompressFormat.PNG, 100, output)
-                face.recycle()
-                if (!ok) {
-                    warnings += "Could not encode generated " + phase + " sky cubemap face " + i + "."
-                    continue
-                }
-                val folder = if (!useSubpacks) "" else if (phase == "day") "subpacks/DaySky/" else "subpacks/NightSky/"
-                bedrock[folder + "textures/environment/overworld_cubemap/cubemap_" + i + ".png"] = output.toByteArray()
-                written++
-            }
-            source.recycle()
-        }
-        if (files.keys.any { path -> prefixes.any { path.startsWith(it) } && path.endsWith(".properties", true) }) {
-            warnings += "OptiFine/MCPatcher sky properties were detected. Time schedules, layer blending, rotation and weather rules are not implemented in this release."
+        for ((phase,faces) in rendered) for (i in 0..5) {
+            val face = faces[i]
+            if (face.width <= 16) { face.recycle(); continue }
+            val finalFace = if (i >= 4) Bitmap.createBitmap(face,0,0,face.width,face.height,Matrix().apply { postScale(-1f,-1f) },false).also { face.recycle() } else face
+            val out = ByteArrayOutputStream(); finalFace.compress(Bitmap.CompressFormat.PNG,100,out); finalFace.recycle()
+            val folder = if (!subpacks) "" else if (phase == "day") "subpacks/DaySky/" else "subpacks/NightSky/"
+            bedrock[folder + "textures/environment/overworld_cubemap/cubemap_" + i + ".png"] = out.toByteArray(); written++
         }
         return written
+    }
+    private fun compositeSkyPixels(base: IntArray, layer: IntArray, brightness: Float, blendName: String) {
+        val mode = blendName.lowercase()
+        for (i in base.indices) {
+            val dst=base[i]; val src=layer[i]; val alpha=((src ushr 24) and 255)/255f
+            val amount=(alpha * if (mode=="replace") 1f else brightness).coerceIn(0f,1f)
+            if (amount<=0f) continue
+            fun ch(shift:Int):Int {
+                val d=((dst ushr shift) and 255)/255f; val s=((src ushr shift) and 255)/255f
+                val mixed=when(mode) {
+                    "subtract" -> (d-s).coerceAtLeast(0f)
+                    "multiply" -> d*s
+                    "dodge" -> if(s>=1f) 1f else (d/(1f-s)).coerceAtMost(1f)
+                    "burn" -> if(s<=0f) 0f else (1f-(1f-d)/s).coerceAtLeast(0f)
+                    "screen" -> 1f-(1f-d)*(1f-s)
+                    "overlay" -> if(d<0.5f) 2f*d*s else 1f-2f*(1f-d)*(1f-s)
+                    else -> (d+s).coerceAtMost(1f)
+                }
+                val v=when(mode) { "replace" -> s; "alpha" -> d*(1f-amount)+s*amount; else -> d*(1f-amount)+mixed*amount }
+                return (v.coerceIn(0f,1f)*255f).toInt()
+            }
+            val oldA=((dst ushr 24) and 255)/255f
+            val outA=if(mode=="replace") amount else amount+oldA*(1f-amount)
+            base[i]=((outA*255f).toInt() shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
     }
 
     /**
