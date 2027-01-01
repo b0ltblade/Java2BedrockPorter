@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -96,28 +96,20 @@ object PackConverter {
         val experienceAssetCount = convertExperienceBarAssets(files, root, bedrock, warnings)
         val potionTextureCount = generatePotionVariants(bedrock, warnings)
         val armorCount = convertArmor(files, root, bedrock, warnings)
+        val leatherItemCount = convertLeatherItemTextures(files, root, bedrock, warnings)
         val bedTextureCount = convertBedTextures(files, root, bedrock, warnings)
-        val portingUiCount: Int
-        val containerUiCount: Int
-        var adaptiveContainerUiCount = 0
-        var fallbackUiCount = 0
-        if (inventoryLayout == "java") {
-            containerUiCount = convertJavaContainerUi(files, root, bedrock, warnings, javaLayoutResourcesZip)
-            portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings, menuAssetsOnly = true)
-        } else {
-            containerUiCount = convertContainerUi(files, root, bedrock, warnings)
-            applyContainerFamilyAliases(bedrock)
-            portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
-            applyFurnaceFamilyScreenAliases(bedrock)
-            applyReferenceFallbackScreens(files, root, bedrock, warnings)
-            adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
-            removeCustomVillagerUi(bedrock)
-            applyReferenceContainerPatches(bedrock, warnings)
-            fallbackUiCount = ensureGenericContainerAssets(bedrock)
-        }
+        val containerUiCount = convertContainerUi(files, root, bedrock, warnings)
+        applyContainerFamilyAliases(bedrock)
+        val portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        applyFurnaceFamilyScreenAliases(bedrock)
+        applyReferenceFallbackScreens(files, root, bedrock, warnings)
+        val adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
+        removeCustomVillagerUi(bedrock)
+        applyReferenceContainerPatches(bedrock, warnings)
+        val fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val splashCount = convertSplashes(files, root, bedrock, warnings)
         val aliasedPackUiCount = aliasPackUiTextures(files, root, bedrock)
-        val hotbarLayerCount = if (inventoryLayout == "bedrock") ensureHotbarItemAboveSelection(bedrock, warnings) else 0
+        val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
         val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarLayerCount + aliasedPackUiCount + adaptiveContainerUiCount
@@ -150,7 +142,7 @@ object PackConverter {
             warnings += "Sound files were found but none could be mapped to a supported OGG sound definition."
         }
 
-        removeObsoleteJavaAssets(bedrock, inventoryLayout == "bedrock")
+        removeObsoleteJavaAssets(bedrock, removeContainer = true)
         val packName = requestedName.ifBlank { "Converted Java Pack" }
         bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
         bedrock["conversion_report.txt"] = buildString {
@@ -215,6 +207,14 @@ object PackConverter {
             val namespace = parts[1]
             val category = parts[3]
             val tail = parts.drop(4).joinToString("/")
+            val fileName = parts.last()
+            if (namespace == "minecraft" && category == "entity" && tail.startsWith("equipment/")) continue
+            if (namespace == "minecraft" && category in setOf("item", "items") && fileName in setOf(
+                    "leather_helmet.png", "leather_helmet_overlay.png",
+                    "leather_chestplate.png", "leather_chestplate_overlay.png",
+                    "leather_leggings.png", "leather_leggings_overlay.png",
+                    "leather_boots.png", "leather_boots_overlay.png"
+                )) continue
             // These legacy GUI assets are intentionally not emitted: villager UI stays native,
             // and blast furnace/smoker screens share the regular furnace UI assets.
             if (namespace == "minecraft" && category == "gui" && tail.startsWith("container/")) {
@@ -307,46 +307,52 @@ object PackConverter {
      * grass_* names already use the canonical paths below.
      */
     /** Convert the source pack grass-side image to Bedrock TGA without substituting generic dirt. */
+    /**
+     * Converts Java's grass side/base plus its biome-tinted overlay into Bedrock's
+     * overlay-color mask. The source grass_side texture is always the base;
+     * dirt.png is deliberately never substituted for it.
+     */
     private fun applyGrassTextureCompatibility(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         val grassTop = bedrock["textures/blocks/grass_top.png"]
         if (grassTop != null) bedrock["textures/blocks/grass_carried_top.png"] = grassTop.copyOf()
-        val dirtBytes = bedrock["textures/blocks/dirt.png"] ?: run {
-            warnings += "Grass-side conversion needs textures/blocks/dirt.png; the source grass-side textures were retained."
+        val sideBytes = bedrock["textures/blocks/grass_side.png"]
+        if (sideBytes == null) {
+            if (bedrock.containsKey("textures/blocks/grass_side_overlay.png")) warnings += "Grass-side overlay was found without its matching grass_side texture; no grass-side composite was generated."
             return 0
         }
-        val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"] ?: run {
-            warnings += "Grass-side conversion needs textures/blocks/grass_side_overlay.png; the source grass-side textures were retained."
-            return 0
-        }
-        val dirt = BitmapFactory.decodeByteArray(dirtBytes, 0, dirtBytes.size)
-        val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
-        if (dirt == null || overlay == null) {
-            dirt?.recycle()
-            overlay?.recycle()
-            warnings += "The Java dirt or grass_side_overlay texture could not be decoded; the original grass-side PNGs were retained."
-            return 0
-        }
+        val side = BitmapFactory.decodeByteArray(sideBytes, 0, sideBytes.size)
+        if (side == null) { warnings += "The source grass_side texture could not be decoded; the original texture was retained."; return 0 }
         try {
-            // Dirt stays fully opaque; only grass-overlay pixels receive alpha=1.
-            val scaledOverlay = if (overlay.width == dirt.width && overlay.height == dirt.height)
-                overlay else Bitmap.createScaledBitmap(overlay, dirt.width, dirt.height, false)
-            try {
-                val result = Bitmap.createBitmap(dirt.width, dirt.height, Bitmap.Config.ARGB_8888)
-                val pixels = IntArray(dirt.width * dirt.height)
-                val overlayPixels = IntArray(dirt.width * dirt.height)
-                dirt.getPixels(pixels, 0, dirt.width, 0, 0, dirt.width, dirt.height)
-                scaledOverlay.getPixels(overlayPixels, 0, dirt.width, 0, 0, dirt.width, dirt.height)
-                for (i in pixels.indices) {
-                    val pixel = overlayPixels[i]
-                    if ((pixel ushr 24) != 0) pixels[i] = (1 shl 24) or (pixel and 0x00ffffff)
-                }
-                result.setPixels(pixels, 0, dirt.width, 0, 0, dirt.width, dirt.height)
-                bedrock["textures/blocks/grass_side.tga"] = encodeTga32(result)
-                bedrock.remove("textures/blocks/grass_side.png")
-                result.recycle()
-            } finally {
-                if (scaledOverlay !== overlay) scaledOverlay.recycle()
+            val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"]
+            if (overlayBytes == null) {
+                // Legacy packs may already contain a baked grass side rather than a separate overlay.
+                bedrock["textures/blocks/grass_side.tga"] = encodeTga32(side)
+            } else {
+                val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
+                if (overlay == null) { warnings += "The source grass_side_overlay texture could not be decoded; the original grass-side texture was retained."; return 0 }
+                try {
+                    val scaled = if (overlay.width == side.width && overlay.height == side.height) overlay else Bitmap.createScaledBitmap(overlay, side.width, side.height, false)
+                    try {
+                        val pixels = IntArray(side.width * side.height)
+                        val overlayPixels = IntArray(side.width * side.height)
+                        side.getPixels(pixels, 0, side.width, 0, 0, side.width, side.height)
+                        scaled.getPixels(overlayPixels, 0, side.width, 0, 0, side.width, side.height)
+                        for (i in pixels.indices) {
+                            val op = overlayPixels[i]
+                            val mask = (op ushr 24) and 0xff
+                            val rgb = if (mask == 0) pixels[i] and 0x00ffffff else op and 0x00ffffff
+                            // Alpha is tint strength for Bedrock overlay_color: dirt=0, grass=overlay alpha.
+                            pixels[i] = (mask shl 24) or rgb
+                        }
+                        val output = Bitmap.createBitmap(side.width, side.height, Bitmap.Config.ARGB_8888)
+                        output.setPixels(pixels, 0, side.width, 0, 0, side.width, side.height)
+                        bedrock["textures/blocks/grass_side.tga"] = encodeTga32(output)
+                        output.recycle()
+                    } finally { if (scaled !== overlay) scaled.recycle() }
+                } finally { overlay.recycle() }
             }
+            bedrock.remove("textures/blocks/grass_side.png")
+            bedrock.remove("textures/blocks/grass_side_overlay.png")
             val snowBytes = bedrock["textures/blocks/grass_side_snowed.png"]
             if (snowBytes != null) {
                 val snow = BitmapFactory.decodeByteArray(snowBytes, 0, snowBytes.size)
@@ -354,13 +360,10 @@ object PackConverter {
                     bedrock["textures/blocks/grass_side_snow.tga"] = encodeTga32(snow)
                     bedrock.remove("textures/blocks/grass_side_snowed.png")
                     snow.recycle()
-                }
+                } else warnings += "The source snowed grass-side texture could not be decoded."
             }
             return 1
-        } finally {
-            dirt.recycle()
-            overlay.recycle()
-        }
+        } finally { side.recycle() }
     }
 
     private data class JavaAnimationFrame(val index: Int, val duration: Int)
@@ -2400,86 +2403,126 @@ object PackConverter {
      * Leather's base and overlay layers are composited because Bedrock uses
      * one tinted leather texture per layer.
      */
+    /**
+     * Maps legacy Java models/armor and modern entity/equipment textures to Bedrock.
+     */
     private fun convertArmor(
-        files: Map<String, ByteArray>,
-        root: String,
-        bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>
+        files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>
     ): Int {
-        val prefix = "${root}assets/minecraft/textures/models/armor/"
-        val mappings = mapOf(
-            "chainmail_layer_1.png" to "chain_1.png",
-            "chainmail_layer_2.png" to "chain_2.png",
-            "diamond_layer_1.png" to "diamond_1.png",
-            "diamond_layer_2.png" to "diamond_2.png",
-            "gold_layer_1.png" to "gold_1.png",
-            "gold_layer_2.png" to "gold_2.png",
-            "iron_layer_1.png" to "iron_1.png",
-            "iron_layer_2.png" to "iron_2.png",
-            "netherite_layer_1.png" to "netherite_1.png",
-            "netherite_layer_2.png" to "netherite_2.png",
-            "turtle_layer_1.png" to "turtle_1.png",
-            "turtle_layer_2.png" to "turtle_2.png"
-        )
+        val rootPath = "${root}assets/minecraft/textures/"
+        fun source(vararg paths: String): ByteArray? = paths.firstNotNullOfOrNull { files[rootPath + it] }
+        val materials = mapOf("chainmail" to "chain", "diamond" to "diamond", "gold" to "gold", "iron" to "iron", "netherite" to "netherite", "turtle" to "turtle")
         var copied = 0
-        for ((sourceName, targetName) in mappings) {
-            val bytes = files[prefix + sourceName] ?: continue
-            if (bedrock.putIfAbsent("textures/models/armor/$targetName", bytes) == null) copied++
-            else warnings += "Armor texture collision at $targetName; the first file was kept."
+        for ((javaName, bedrockName) in materials) for (layer in 1..2) {
+            val oldPath = "models/armor/${javaName}_layer_${layer}.png"
+            val folder = if (layer == 1) "entity/equipment/humanoid/" else "entity/equipment/humanoid_leggings/"
+            val modernPath = folder + javaName + ".png"
+            val bytes = source(oldPath, modernPath) ?: continue
+            val target = "textures/models/armor/${bedrockName}_${layer}.png"
+            if (bedrock.putIfAbsent(target, bytes) == null) copied++ else warnings += "Armor texture collision at ${bedrockName}_${layer}.png; the first file was kept."
         }
-
-        fun convertLeatherLayer(baseName: String, overlayName: String, targetName: String) {
-            val baseBytes = files[prefix + baseName]
-            val overlayBytes = files[prefix + overlayName]
-            if (baseBytes == null) {
-                if (overlayBytes != null) warnings += "Leather armor overlay '$overlayName' exists without '$baseName'; it could not be combined."
-                return
-            }
+        fun convertLeatherLayer(layer: Int) {
+            val folder = if (layer == 1) "entity/equipment/humanoid/" else "entity/equipment/humanoid_leggings/"
+            val baseBytes = source("models/armor/leather_layer_${layer}.png", folder + "leather.png")
+            val overlayBytes = source("models/armor/leather_layer_${layer}_overlay.png", folder + "leather_overlay.png")
+            if (baseBytes == null) { if (overlayBytes != null) warnings += "Leather armor overlay for layer $layer exists without its base texture; it was skipped."; return }
             val base = BitmapFactory.decodeByteArray(baseBytes, 0, baseBytes.size)
-            if (base == null) {
-                warnings += "Could not decode leather armor texture '$baseName'."
-                return
-            }
+            if (base == null) { warnings += "Could not decode Java leather armor base texture for layer $layer."; return }
             try {
                 val overlay = overlayBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                if (overlayBytes != null && overlay == null) {
-                    warnings += "Could not decode leather armor overlay '$overlayName'."
-                    return
-                }
+                if (overlayBytes != null && overlay == null) { warnings += "Could not decode Java leather armor overlay for layer $layer."; return }
                 try {
-                    val output = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-                    val basePixels = IntArray(base.width * base.height)
-                    base.getPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
+                    val pixels = IntArray(base.width * base.height)
+                    base.getPixels(pixels, 0, base.width, 0, 0, base.width, base.height)
                     if (overlay != null) {
-                        if (overlay.width != base.width || overlay.height != base.height) {
-                            warnings += "Leather armor base/overlay dimensions did not match for '$baseName'; overlay pixels were not applied."
-                        } else {
-                            val overlayPixels = IntArray(overlay.width * overlay.height)
-                            overlay.getPixels(overlayPixels, 0, overlay.width, 0, 0, overlay.width, overlay.height)
-                            // Bedrock keeps dyeable and non-dyeable regions in one TGA.
-                            // Alpha=1 marks only the Java overlay pixels.
-                            for (i in basePixels.indices) {
-                                val pixel = overlayPixels[i]
-                                if ((pixel ushr 24) != 0) basePixels[i] = (1 shl 24) or (pixel and 0x00ffffff)
+                        val scaled = if (overlay.width == base.width && overlay.height == base.height) overlay else Bitmap.createScaledBitmap(overlay, base.width, base.height, false)
+                        try {
+                            val opx = IntArray(base.width * base.height)
+                            scaled.getPixels(opx, 0, base.width, 0, 0, base.width, base.height)
+                            for (i in pixels.indices) if (((opx[i] ushr 24) and 0xff) != 0) {
+                                // Near-transparent pixels identify the non-dyeable leather overlay in Bedrock.
+                                pixels[i] = (1 shl 24) or (opx[i] and 0x00ffffff)
                             }
-                        }
+                        } finally { if (scaled !== overlay) scaled.recycle() }
                     }
-                    output.setPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
-                    val target = "textures/models/armor/$targetName"
-                    if (bedrock.putIfAbsent(target, encodeTga32(output)) == null) copied++
-                    else warnings += "Armor texture collision at $targetName; the first file was kept."
+                    val output = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+                    output.setPixels(pixels, 0, base.width, 0, 0, base.width, base.height)
+                    val target = "textures/models/armor/leather_${layer}.tga"
+                    if (bedrock.putIfAbsent(target, encodeTga32(output)) == null) copied++ else warnings += "Leather armor texture collision at leather_${layer}.tga; the first file was kept."
                     output.recycle()
-                } finally {
-                    overlay?.recycle()
-                }
-            } finally {
-                base.recycle()
-            }
+                } finally { overlay?.recycle() }
+            } finally { base.recycle() }
         }
-
-        convertLeatherLayer("leather_layer_1.png", "leather_layer_1_overlay.png", "leather_1.tga")
-        convertLeatherLayer("leather_layer_2.png", "leather_layer_2_overlay.png", "leather_2.tga")
+        convertLeatherLayer(1)
+        convertLeatherLayer(2)
         return copied
+    }
+
+    /**
+     * Java item icons have a grayscale dyeable base and a separate fixed-color
+     * overlay. Bedrock's item atlas uses a single icon, so combine both layers.
+     */
+    private fun convertLeatherItemTextures(
+        files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>
+    ): Int {
+        val prefix = "${root}assets/minecraft/textures/"
+        val pieces = listOf("helmet", "chestplate", "leggings", "boots")
+        val tintR = 0xA0
+        val tintG = 0x65
+        val tintB = 0x40
+        var converted = 0
+        for (piece in pieces) {
+            val baseName = "leather_${piece}.png"
+            val overlayName = "leather_${piece}_overlay.png"
+            val baseBytes = listOf("items/", "item/").firstNotNullOfOrNull { files[prefix + it + baseName] }
+            val overlayBytes = listOf("items/", "item/").firstNotNullOfOrNull { files[prefix + it + overlayName] }
+            if (baseBytes == null) { if (overlayBytes != null) warnings += "Leather item overlay '$overlayName' exists without its base icon; it was skipped."; continue }
+            val base = BitmapFactory.decodeByteArray(baseBytes, 0, baseBytes.size)
+            if (base == null) { warnings += "Could not decode leather item icon '$baseName'."; continue }
+            try {
+                val overlay = overlayBytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                if (overlayBytes != null && overlay == null) { warnings += "Could not decode leather item overlay '$overlayName'."; continue }
+                try {
+                    val pixels = IntArray(base.width * base.height)
+                    base.getPixels(pixels, 0, base.width, 0, 0, base.width, base.height)
+                    for (i in pixels.indices) {
+                        val p = pixels[i]
+                        val alpha = (p ushr 24) and 0xff
+                        val r = ((((p ushr 16) and 0xff) * tintR + 127) / 255)
+                        val g = ((((p ushr 8) and 0xff) * tintG + 127) / 255)
+                        val b = (((p and 0xff) * tintB + 127) / 255)
+                        pixels[i] = (alpha shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                    if (overlay != null) {
+                        val scaled = if (overlay.width == base.width && overlay.height == base.height) overlay else Bitmap.createScaledBitmap(overlay, base.width, base.height, false)
+                        try {
+                            val opx = IntArray(base.width * base.height)
+                            scaled.getPixels(opx, 0, base.width, 0, 0, base.width, base.height)
+                            for (i in pixels.indices) {
+                                val op = opx[i]
+                                val oa = (op ushr 24) and 0xff
+                                if (oa == 0) continue
+                                val bp = pixels[i]
+                                val ba = (bp ushr 24) and 0xff
+                                val inv = 255 - oa
+                                val outA = oa + (ba * inv + 127) / 255
+                                if (outA == 0) continue
+                                val r = ((((op ushr 16) and 0xff) * oa + ((bp ushr 16) and 0xff) * ba * inv / 255 + outA / 2) / outA).coerceIn(0, 255)
+                                val g = ((((op ushr 8) and 0xff) * oa + ((bp ushr 8) and 0xff) * ba * inv / 255 + outA / 2) / outA).coerceIn(0, 255)
+                                val b = (((op and 0xff) * oa + (bp and 0xff) * ba * inv / 255 + outA / 2) / outA).coerceIn(0, 255)
+                                pixels[i] = (outA shl 24) or (r shl 16) or (g shl 8) or b
+                            }
+                        } finally { if (scaled !== overlay) scaled.recycle() }
+                    }
+                    val output = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+                    output.setPixels(pixels, 0, base.width, 0, 0, base.width, base.height)
+                    bedrock["textures/items/${baseName}"] = encodePng(output)
+                    output.recycle()
+                    converted++
+                } finally { overlay?.recycle() }
+            } finally { base.recycle() }
+        }
+        return converted
     }
 
     /** Writes an uncompressed 32-bit top-left-origin TGA with BGRA pixels. */
@@ -3613,80 +3656,6 @@ object PackConverter {
 
     /** Remove Java-only folders that have no Bedrock resource-pack role. */
     /** Swim Porter-style Java container UI; no Bedrock-layout fallback panels or aliases. */
-    private fun convertJavaContainerUi(
-        files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>, javaLayoutResourcesZip: ByteArray?
-    ): Int {
-        val sourcePrefix = "${root}assets/minecraft/textures/gui/container/"
-        val sourceContainers = files.filterKeys { it.startsWith(sourcePrefix) }
-        if (javaLayoutResourcesZip == null) {
-            warnings += "Java layout resources were not bundled; Java inventory layout could not be installed."
-            return 0
-        }
-        val archive = linkedMapOf<String, ByteArray>()
-        ZipInputStream(javaLayoutResourcesZip.inputStream()).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) safePath(entry.name)?.let { archive[it] = zip.readBytesBounded(MAX_UNCOMPRESSED.toLong()) }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-        fun copyPrefix(source: String, target: String) {
-            archive.filterKeys { it.startsWith(source) }.forEach { (path, bytes) ->
-                val suffix = path.removePrefix(source)
-                if (suffix.isNotEmpty()) bedrock[target + suffix] = bytes
-            }
-        }
-        copyPrefix("ui/", "ui/")
-        copyPrefix("uidx/", "uidx/")
-        copyPrefix("textures_uidx/uidx/", "textures/uidx/")
-        copyPrefix("recipe_book/", "assets/uidx/textures/gui/container/recipe_book/")
-        // Install bundled Java-layout containers as fallbacks before source-pack textures.
-        copyPrefix("container/", "assets/minecraft/textures/gui/container/")
-        for ((path, bytes) in sourceContainers) {
-            val relative = path.removePrefix(sourcePrefix)
-            if (relative.isBlank() || !relative.endsWith(".png", true)) continue
-            val targetName = if (relative == "blast_furnace.png" || relative == "smoker.png") "furnace.png" else relative
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            if (bitmap == null) { warnings += "Java inventory layout could not decode container texture '$relative'."; continue }
-            try {
-                val dimensions = intArrayOf(256, 512, 1024, 2048, 4096, 8192)
-                val averageDimension = (bitmap.width + bitmap.height) / 2
-                val dimension = dimensions.minBy { kotlin.math.abs(it - averageDimension) }
-                val output = if (bitmap.width == dimension && bitmap.height == dimension) bitmap else Bitmap.createScaledBitmap(bitmap, dimension, dimension, false)
-                bedrock["assets/minecraft/textures/gui/container/$targetName"] = encodePng(output)
-                if (output !== bitmap) output.recycle()
-            } finally { bitmap.recycle() }
-        }
-        val generic = sourceContainers[sourcePrefix + "generic_54.png"]
-        if (generic != null) {
-            bedrock["assets/uidx/textures/gui/container/generic_54.png"] = generic
-            bedrock["assets/uidx/textures/gui/container/ender_chest.png"] = generic
-            bedrock["assets/uidx/textures/gui/container/small_chest.png"] = generic
-        } else {
-            copyPrefix("assets/container/", "assets/minecraft/textures/gui/container/")
-        }
-        val globalPath = "ui/_global_variables.json"
-        val global = bedrock[globalPath]?.toString(Charsets.UTF_8)
-        if (global != null) {
-            var updated = global ?: ""
-            for ((path, bytes) in sourceContainers) {
-                val fileName = path.substringAfterLast('/').removeSuffix(".png").let { if (it == "blast_furnace" || it == "smoker") "furnace" else it }
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
-                val averageDimension = (bitmap.width + bitmap.height) / 2
-                val dimension = intArrayOf(256, 512, 1024, 2048, 4096, 8192).minBy { kotlin.math.abs(it - averageDimension) }
-                bitmap.recycle()
-                val variable = "\$" + fileName + "_resolution"
-                updated = updated.replace("\"" + variable + "\": \"256x\",", "\"" + variable + "\": \"" + dimension + "x\",")
-            }
-            bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
-        } else warnings += "Java layout resources archive is missing ui/_global_variables.json; container texture resolution variables may not be updated."
-        if (sourceContainers.isEmpty()) warnings += "No Java container textures were found; bundled Java layout defaults were installed."
-        return sourceContainers.size
-    }
-
-
     private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>, removeContainer: Boolean) {
         val obsoleteFolders = setOf(
             "particles", "forcefield", "server_selection", "book", "demo_background",
