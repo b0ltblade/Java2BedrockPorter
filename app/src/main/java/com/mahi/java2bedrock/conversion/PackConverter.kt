@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both"): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -86,7 +86,7 @@ object PackConverter {
         val bedrock = linkedMapOf<String, ByteArray>()
         val textureCount = convertTextures(files, root, bedrock, warnings)
         val grassCompatibilityCount = applyGrassTextureCompatibility(bedrock, warnings)
-        val flipbookAnimationCount = convertFlipbookAnimations(files, root, bedrock, warnings)
+        val flipbookAnimationCount = convertFlipbookAnimations(files, root, bedrock, warnings, blockAnimationEnabled)
         val fireAtlasCount = createFireAtlas(bedrock)
         val particleAtlasFixCount = convertParticleAtlas(files, root, bedrock, warnings)
         // These advanced item/UI conversions read source assets directly and do not alter container conversion.
@@ -406,11 +406,13 @@ object PackConverter {
         files: Map<String, ByteArray>,
         root: String,
         bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>
+        warnings: MutableSet<String>,
+        blockAnimationEnabled: Boolean
     ): Int {
         val entries = JSONArray()
         var converted = 0
         var unsupportedItems = 0
+        var disabledBlockAnimations = 0
         var skipped = 0
         val sidecars = files.keys.filter { it.startsWith("${root}assets/") && it.endsWith(".png.mcmeta", true) }
 
@@ -499,6 +501,24 @@ object PackConverter {
                     continue
                 }
 
+                if (targetCategory == "blocks" && !blockAnimationEnabled) {
+                    val vanillaAnimatedBlocks = setOf(
+                        "fire_layer_0.png", "fire_layer_1.png",
+                        "water_still.png", "water_flow.png",
+                        "lava_still.png", "lava_flow.png",
+                        "portal.png", "end_portal.png",
+                        "sea_lantern.png", "prismarine.png"
+                    )
+                    if (tail !in vanillaAnimatedBlocks) {
+                        val first = frameSequence.first().index
+                        val firstBitmap = Bitmap.createBitmap(source, (first % columns) * frameWidth, (first / columns) * frameHeight, frameWidth, frameHeight)
+                        bedrock[targetPng] = encodePng(firstBitmap)
+                        firstBitmap.recycle()
+                        disabledBlockAnimations++
+                        continue
+                    }
+                }
+
                 if (targetCategory == "items") {
                     // Bedrock's documented flipbook registry targets terrain atlas
                     // tiles, not the item atlas. Keep the first Java animation frame
@@ -575,6 +595,7 @@ object PackConverter {
         if (entries.length() > 0) {
             bedrock["textures/flipbook_textures.json"] = entries.toString(2).toByteArray(Charsets.UTF_8)
         }
+        if (disabledBlockAnimations > 0) warnings += "$disabledBlockAnimations non-vanilla Java block animation(s) were flattened to their first frame because Block animation is turned off."
         if (unsupportedItems > 0) {
             warnings += "$unsupportedItems animated item texture(s) were kept as their first frame. Bedrock's documented flipbook_textures.json system targets the terrain atlas, not the item atlas."
         }
@@ -2922,9 +2943,7 @@ object PackConverter {
                 warnings += "Non-OGG sound asset '${path.removePrefix(soundPrefix)}' was not copied; Bedrock resource-pack audio uses OGG."
             }
         }
-        if (files.keys.any { it.startsWith("${root}assets/minecraft/mcpatcher/sky/") }) {
-            warnings += "MCPatcher sky assets were detected. Their .properties timing/blending rules and cubemap projection are not yet converted; sky conversion remains a follow-up within Advanced Assets."
-        }
+
         return copied
     }
 
@@ -3428,7 +3447,14 @@ object PackConverter {
         val subpacks = rendered.size > 1
         if (subpacks) rendered.forEachIndexed { index, item ->
             val phaseName = item.first.replaceFirstChar { it.uppercase() }
-            manifestSubpacks.put(JSONObject().put("folder_name", phaseName + "Sky").put("name", phaseName + " Sky").put("memory_tier", index))
+            val displayName = when (item.first) {
+                "sunrise" -> "§l§6Sunrise §bSky"
+                "noon" -> "§l§eDay §bSky"
+                "sunset" -> "§l§6Sunset §bSky"
+                "midnight" -> "§l§8Night §bSky"
+                else -> "$phaseName Sky"
+            }
+            manifestSubpacks.put(JSONObject().put("folder_name", phaseName + "Sky").put("name", displayName).put("memory_tier", index))
         }
         var written = 0
         for ((phase,faces) in rendered) for (i in 0..5) {
