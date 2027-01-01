@@ -7,7 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background\nimport androidx.compose.foundation.clickable\nimport androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,7 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip\nimport androidx.compose.ui.graphics.Color\nimport androidx.compose.foundation.shape.RoundedCornerShape\nimport androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -231,7 +231,7 @@ class MainActivity : ComponentActivity() {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("CURRENT ENGINE LIMITATIONS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Text("Current sky support converts recognized cloud* day skies and starfield* night skies to Bedrock cubemaps. OptiFine sky schedules, multiple timed layers, blending, rotation and weather conditions are not converted yet.", style = MaterialTheme.typography.bodySmall)
+                                Text("Sky conversion evaluates numbered OptiFine sky layers at noon and midnight, including fade timing and supported blend modes, then exports the snapshots as Bedrock cubemaps. Time-based 3D rotation and world-location conditions are reported as limitations.", style = MaterialTheme.typography.bodySmall)
                                 Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
@@ -252,16 +252,26 @@ class MainActivity : ComponentActivity() {
                                 Text("SKY CONVERSION", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                 Text("What skies to port", fontWeight = FontWeight.SemiBold)
                                 Text("Choose which Java sky should be converted into Bedrock cubemaps.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-                                val options = listOf("day" to "Day sky", "night" to "Night sky", "both" to "Both", "ask" to "Ask every time")
-                                options.forEach { (value, label) ->
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        RadioButton(selected = skyMode == value, onClick = {
-                                            skyMode = value
-                                            preferences.edit().putString("sky_mode", value).apply()
-                                        })
-                                        Text(label)
+                                val options = listOf("day" to "DAY", "night" to "NIGHT", "both" to "BOTH", "ask" to "ASK")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    options.forEach { (value, label) ->
+                                        Box(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                                .background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent)
+                                                .clickable {
+                                                    skyMode = value
+                                                    preferences.edit().putString("sky_mode", value).apply()
+                                                }.padding(vertical = 14.dp, horizontal = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                                        }
                                     }
                                 }
+                                Text("ASK opens a choice when both sky phases are available.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
                     }
