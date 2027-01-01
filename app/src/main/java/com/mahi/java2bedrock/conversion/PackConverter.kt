@@ -3640,7 +3640,8 @@ object PackConverter {
                 val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
                 val dimension = intArrayOf(256, 512, 1024, 2048, 4096, 8192).minBy { kotlin.math.abs(it - maxOf(bitmap.width, bitmap.height)) }
                 bitmap.recycle()
-                updated = updated.replace("\"\$${fileName}_resolution\": \"256x\",", "\"\$${fileName}_resolution\": \"${dimension}x\",")
+                val variable = "$" + fileName + "_resolution"
+                updated = updated.replace("\"" + variable + "\": \"256x\",", "\"" + variable + "\": \"" + dimension + "x\",")
             }
             bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
         } else warnings += "Swim UI archive is missing ui/_global_variables.json; container texture resolution variables may not be updated."
