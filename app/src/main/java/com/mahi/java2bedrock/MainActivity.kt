@@ -237,11 +237,11 @@ class MainActivity : ComponentActivity() {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text("CURRENT ENGINE LIMITATIONS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                Text("Sky conversion evaluates numbered OptiFine sky layers at sunrise, noon, sunset and midnight, including fade timing and supported blend modes, then exports the selected snapshots as Bedrock cubemaps. Time-based 3D rotation and world-location conditions are reported as limitations.", style = MaterialTheme.typography.bodySmall)
+                                Text("Sky conversion evaluates numbered OptiFine sky layers at daytime and midnight, including fade timing and supported blend modes, then exports the selected snapshots as Bedrock cubemaps. Time-based 3D rotation and world-location conditions are reported as limitations.", style = MaterialTheme.typography.bodySmall)
                                 Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
-                        Text("Java2Bedrock Porter · Development build 0.2.37", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                        Text("Java2Bedrock Porter · Development build 0.2.39", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                     } else if (screen == "settings") {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
