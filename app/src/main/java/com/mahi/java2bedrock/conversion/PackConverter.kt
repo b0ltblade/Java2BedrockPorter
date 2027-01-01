@@ -310,8 +310,14 @@ object PackConverter {
     private fun applyGrassTextureCompatibility(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
         val grassTop = bedrock["textures/blocks/grass_top.png"]
         if (grassTop != null) bedrock["textures/blocks/grass_carried_top.png"] = grassTop.copyOf()
-        val dirtBytes = bedrock["textures/blocks/dirt.png"] ?: return 0
-        val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"] ?: return 0
+        val dirtBytes = bedrock["textures/blocks/dirt.png"] ?: run {
+            warnings += "Grass-side conversion needs textures/blocks/dirt.png; the source grass-side textures were retained."
+            return 0
+        }
+        val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"] ?: run {
+            warnings += "Grass-side conversion needs textures/blocks/grass_side_overlay.png; the source grass-side textures were retained."
+            return 0
+        }
         val dirt = BitmapFactory.decodeByteArray(dirtBytes, 0, dirtBytes.size)
         val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
         if (dirt == null || overlay == null) {
