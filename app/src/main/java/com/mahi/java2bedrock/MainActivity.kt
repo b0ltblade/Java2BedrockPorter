@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
             activeSkyChoice = choice
             val fileName = javaPackName
                 .replace(Regex("§."), "")
-                .replace(Regex("[^\\p{L}\\p{N} _-]"), "")
+                .replace(Regex("[^\\p{L}\\p{N} _\\-\\[\\]]"), "")
                 .trim()
                 .replace(Regex("\\s+"), " ")
                 .ifBlank { "Java Resource Pack" }
