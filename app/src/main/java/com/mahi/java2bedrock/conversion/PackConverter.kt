@@ -3612,14 +3612,14 @@ object PackConverter {
         for ((path, bytes) in sourceContainers) {
             val relative = path.removePrefix(sourcePrefix)
             if (relative.isBlank() || !relative.endsWith(".png", true)) continue
-            val fileName = relative.substringAfterLast('/').let { if (it == "blast_furnace.png" || it == "smoker.png") "furnace.png" else it }
+            val targetName = if (relative == "blast_furnace.png" || relative == "smoker.png") "furnace.png" else relative
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             if (bitmap == null) { warnings += "Swim Java inventory layout could not decode container texture '$relative'."; continue }
             try {
                 val dimensions = intArrayOf(256, 512, 1024, 2048, 4096, 8192)
                 val dimension = dimensions.minBy { kotlin.math.abs(it - maxOf(bitmap.width, bitmap.height)) }
                 val output = if (bitmap.width == dimension && bitmap.height == dimension) bitmap else Bitmap.createScaledBitmap(bitmap, dimension, dimension, false)
-                bedrock["assets/minecraft/textures/gui/container/$fileName"] = encodePng(output)
+                bedrock["assets/minecraft/textures/gui/container/$targetName"] = encodePng(output)
                 if (output !== bitmap) output.recycle()
             } finally { bitmap.recycle() }
         }
