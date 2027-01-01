@@ -267,40 +267,94 @@ object PackConverter {
      * Modern grass_block_* names are normalized in convertTextures(); legacy
      * grass_* names already use the canonical paths below.
      */
-    /** Convert the source pack grass-side image to Bedrock TGA without substituting generic dirt. */
+    /**
+     * Independent grass-side conversion based on Swedeachu's open-source
+     * Pack-Porter-Engine: render the source dirt base at 20% opacity, then
+     * composite the source grass-side overlay at full opacity after nearest-
+     * neighbour scaling. This replaces the previous direct grass_side-to-TGA
+     * shortcut. Modern and legacy names are normalized before this stage.
+     */
     private fun applyGrassTextureCompatibility(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
-        val sourceBytes = bedrock["textures/blocks/grass_side.png"] ?: return 0
-        val bitmap = BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size)
-        if (bitmap == null) { warnings += "The source pack grass_side texture could not be decoded; its PNG was retained."; return 0 }
+        val dirtBytes = bedrock["textures/blocks/dirt.png"]
+        val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"]
+        if (dirtBytes == null || overlayBytes == null) {
+            warnings += "Grass-side conversion requires source dirt.png and grass_side_overlay.png; original grass textures were retained."
+            return 0
+        }
+        val dirt = BitmapFactory.decodeByteArray(dirtBytes, 0, dirtBytes.size)
+        val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
+        if (dirt == null || overlay == null) {
+            dirt?.recycle()
+            overlay?.recycle()
+            warnings += "The source dirt or grass-side overlay could not be decoded; original grass textures were retained."
+            return 0
+        }
         try {
-            fun toTga(image: Bitmap): ByteArray {
-                val width = image.width; val height = image.height
-                val pixels = IntArray(width * height); image.getPixels(pixels, 0, width, 0, 0, width, height)
-                val out = ByteArray(18 + width * height * 4)
-                out[2] = 2; out[12] = (width and 255).toByte(); out[13] = (width ushr 8).toByte()
-                out[14] = (height and 255).toByte(); out[15] = (height ushr 8).toByte(); out[16] = 32; out[17] = 0x28
-                var at = 18
-                for (pixel in pixels) {
-                    out[at++] = (pixel and 255).toByte()
-                    out[at++] = ((pixel ushr 8) and 255).toByte()
-                    out[at++] = ((pixel ushr 16) and 255).toByte()
-                    out[at++] = ((pixel ushr 24) and 255).toByte()
+            fun compose(base: Bitmap): Bitmap {
+                val scaled = if (overlay.width != base.width || overlay.height != base.height)
+                    Bitmap.createScaledBitmap(overlay, base.width, base.height, false) else overlay
+                val result = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(result)
+                val basePaint = android.graphics.Paint().apply {
+                    alpha = 51
+                    isFilterBitmap = false
+                    isAntiAlias = false
+                    isDither = false
                 }
-                return out
+                val overlayPaint = android.graphics.Paint().apply {
+                    alpha = 255
+                    isFilterBitmap = false
+                    isAntiAlias = false
+                    isDither = false
+                }
+                canvas.drawBitmap(base, 0f, 0f, basePaint)
+                canvas.drawBitmap(scaled, 0f, 0f, overlayPaint)
+                if (scaled !== overlay) scaled.recycle()
+                return result
             }
-            bedrock["textures/blocks/grass_side.tga"] = toTga(bitmap)
+            fun toTga(image: Bitmap): ByteArray {
+                val width = image.width
+                val height = image.height
+                require(width in 1..65535 && height in 1..65535) { "Grass texture dimensions exceed TGA limits." }
+                val pixels = IntArray(width * height)
+                image.getPixels(pixels, 0, width, 0, 0, width, height)
+                val bytes = ByteArray(18 + width * height * 4)
+                bytes[2] = 2
+                bytes[12] = (width and 255).toByte()
+                bytes[13] = (width ushr 8).toByte()
+                bytes[14] = (height and 255).toByte()
+                bytes[15] = (height ushr 8).toByte()
+                bytes[16] = 32
+                bytes[17] = 0x28
+                var offset = 18
+                for (pixel in pixels) {
+                    bytes[offset++] = (pixel and 255).toByte()
+                    bytes[offset++] = ((pixel ushr 8) and 255).toByte()
+                    bytes[offset++] = ((pixel ushr 16) and 255).toByte()
+                    bytes[offset++] = ((pixel ushr 24) and 255).toByte()
+                }
+                return bytes
+            }
+            val output = compose(dirt)
+            bedrock["textures/blocks/grass_side.tga"] = toTga(output)
             bedrock.remove("textures/blocks/grass_side.png")
+            output.recycle()
             val snowBytes = bedrock["textures/blocks/grass_side_snowed.png"]
             if (snowBytes != null) {
                 val snow = BitmapFactory.decodeByteArray(snowBytes, 0, snowBytes.size)
                 if (snow != null) {
-                    bedrock["textures/blocks/grass_side_snow.tga"] = toTga(snow)
+                    val snowOutput = compose(snow)
+                    bedrock["textures/blocks/grass_side_snow.tga"] = toTga(snowOutput)
                     bedrock.remove("textures/blocks/grass_side_snowed.png")
+                    snowOutput.recycle()
                     snow.recycle()
                 }
             }
             return 1
-        } finally { bitmap.recycle() }
+        } finally {
+            dirt.recycle()
+            overlay.recycle()
+        }
     }
 
     private data class JavaAnimationFrame(val index: Int, val duration: Int)
@@ -3557,7 +3611,7 @@ object PackConverter {
             segments.any { it in obsoleteFolders } ||
                 (segments.contains("gui") && segments.contains("resource_packs")) ||
                 (segments.contains("textures") && segments.contains("effect")) ||
-                (segments.contains("textures") && segments.contains("particles") && segments.last() == "footprint.png") ||
+                ((segments.contains("textures") && (segments.contains("particles") || segments.contains("particle"))) && segments.last() == "footprint.png") ||
                 (segments.contains("textures") && segments.contains("gui") && segments.last() in obsoleteGuiTextures)
         }
         remove.forEach { bedrock.remove(it) }
