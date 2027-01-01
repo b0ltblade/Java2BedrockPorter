@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.2.40" // Dedicated Java layout resources and cleanup
+        versionCode = 42
+        versionName = "0.2.41" // Remove Java layout; rebuild grass and leather overlays
     }
     buildFeatures { compose = true }
     compileOptions {
