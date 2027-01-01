@@ -3341,7 +3341,7 @@ object PackConverter {
         return 0f
     }
     private fun skyLayerBrightness(spec: SkyLayerSpec, time: Int, warnings: MutableSet<String>): Float {
-        spec.fallbackPhase?.let { return if ((it == "day" && time == 720) || (it == "night" && time == 0)) 1f else 0f }
+        spec.fallbackPhase?.let { return if ((it == "day" && time in listOf(360, 720, 1080)) || (it == "night" && time == 0)) 1f else 0f }
         val weather = spec.values["weather"]?.split(Regex("\\s+"))?.filter(String::isNotBlank)
         if (weather != null && "clear" !in weather) return 0f
         val days = spec.values["days"]
