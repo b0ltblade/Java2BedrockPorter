@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", swimAssetsZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -101,20 +101,15 @@ object PackConverter {
         val containerUiCount: Int
         var adaptiveContainerUiCount = 0
         var fallbackUiCount = 0
-        if (inventoryLayout == "java") {
-            containerUiCount = convertSwimContainerUi(files, root, bedrock, warnings, swimAssetsZip)
-            portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
-        } else {
-            containerUiCount = convertContainerUi(files, root, bedrock, warnings)
-            applyContainerFamilyAliases(bedrock)
-            portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
-            applyFurnaceFamilyScreenAliases(bedrock)
-            applyReferenceFallbackScreens(files, root, bedrock, warnings)
-            adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
-            removeCustomVillagerUi(bedrock)
-            applyReferenceContainerPatches(bedrock, warnings)
-            fallbackUiCount = ensureGenericContainerAssets(bedrock)
-        }
+        containerUiCount = convertContainerUi(files, root, bedrock, warnings)
+        applyContainerFamilyAliases(bedrock)
+        portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings)
+        applyFurnaceFamilyScreenAliases(bedrock)
+        applyReferenceFallbackScreens(files, root, bedrock, warnings)
+        adaptiveContainerUiCount = adaptPackContainerDefinitions(files, root, bedrock, warnings)
+        removeCustomVillagerUi(bedrock)
+        applyReferenceContainerPatches(bedrock, warnings)
+        fallbackUiCount = ensureGenericContainerAssets(bedrock)
         val splashCount = convertSplashes(files, root, bedrock, warnings)
         val aliasedPackUiCount = aliasPackUiTextures(files, root, bedrock)
         val hotbarLayerCount = ensureHotbarItemAboveSelection(bedrock, warnings)
@@ -150,42 +145,9 @@ object PackConverter {
             warnings += "Sound files were found but none could be mapped to a supported OGG sound definition."
         }
 
-        removeObsoleteJavaAssets(bedrock, inventoryLayout == "bedrock")
+        removeObsoleteJavaAssets(bedrock)
         val packName = requestedName.ifBlank { "Converted Java Pack" }
         bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
-        bedrock["conversion_report.txt"] = buildString {
-            appendLine("Java2Bedrock Porter 0.2.0")
-            appendLine("Source pack format: $sourceVersion")
-            appendLine("Converted PNG textures: $textureCount")
-            appendLine("Grass-block texture compatibility aliases/composites: $grassCompatibilityCount")
-            appendLine("Java splash texts added to Bedrock splashes.json: $splashCount")
-            appendLine("Converted Java block animations to Bedrock flipbooks: $flipbookAnimationCount")
-            appendLine("Copied fire_1 to textures/flame_atlas.png: $fireAtlasCount")
-            appendLine("Generated Bedrock bed color textures: $bedTextureCount")
-            appendLine("Item textures cleaned with exact corner-color key: $itemBackgroundFixCount")
-            appendLine("Potion-effect icons extracted: $potionEffectIconCount")
-            appendLine("Particle atlas hit/critical row adapted: $particleAtlasFixCount")
-            appendLine("Crosshair UI assets generated: $advancedIconCount")
-            appendLine("Experience-bar UI assets generated: $experienceAssetCount")
-            appendLine("Potion texture variants generated: $potionTextureCount")
-            appendLine("Converted OGG sound files: ${soundResult.first}")
-            appendLine("Converted language files: $languageCount")
-            appendLine("Converted font images: $fontCount")
-            appendLine("Converted miscellaneous assets: $miscCount")
-            appendLine("Converted Minecraft title logos: $titleLogoCount")
-            appendLine("Generated sky cubemap faces: $skyFaceCount")
-            appendLine("Converted wearable armor textures: $armorCount")
-            appendLine("Generated Bedrock GUI atlas overlays: $guiAtlasCount")
-            appendLine("Copied/extracted Bedrock UI assets and JSON: $uiAssetCount")
-            appendLine("Skipped/unconverted sound events: ${soundResult.second}")
-            appendLine()
-            appendLine("Warnings:")
-            if (warnings.isEmpty()) appendLine("- No known conversion warnings.")
-            else warnings.forEach { appendLine("- $it") }
-            appendLine()
-            appendLine("This is a best-effort porter. Java and Bedrock resource-pack formats are not fully interchangeable.")
-        }.toByteArray(Charsets.UTF_8)
-
         ZipOutputStream(output).use { out ->
             bedrock.forEach { (name, bytes) ->
                 out.putNextEntry(ZipEntry(name))
@@ -270,6 +232,7 @@ object PackConverter {
                 converted++
                 if (namespace == "minecraft" && bedrockCategory == "entity" && targetTail == "arrow.png") {
                     bedrock.putIfAbsent("textures/entity/arrows.png", bytes)
+                    bedrock.remove("textures/entity/arrow.png")
                 }
                 // Bedrock consumes block-destruction stages from environment.
                 if (namespace == "minecraft" && bedrockCategory == "blocks" &&
@@ -3579,90 +3542,23 @@ object PackConverter {
     }
 
     /** Remove Java-only folders that have no Bedrock resource-pack role. */
-    /** Swim Porter-style Java container UI; no Bedrock-layout fallback panels or aliases. */
-    private fun convertSwimContainerUi(
-        files: Map<String, ByteArray>, root: String, bedrock: MutableMap<String, ByteArray>,
-        warnings: MutableSet<String>, swimAssetsZip: ByteArray?
-    ): Int {
-        val sourcePrefix = "${root}assets/minecraft/textures/gui/container/"
-        val sourceContainers = files.filterKeys { it.startsWith(sourcePrefix) }
-        if (swimAssetsZip == null) {
-            warnings += "Swim Porter UI support assets were not bundled; Java inventory layout could not be installed."
-            return 0
-        }
-        val archive = linkedMapOf<String, ByteArray>()
-        ZipInputStream(swimAssetsZip.inputStream()).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory) safePath(entry.name)?.let { archive[it] = zip.readBytesBounded(MAX_UNCOMPRESSED.toLong()) }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-        fun copyPrefix(source: String, target: String) {
-            archive.filterKeys { it.startsWith(source) }.forEach { (path, bytes) ->
-                val suffix = path.removePrefix(source)
-                if (suffix.isNotEmpty()) bedrock[target + suffix] = bytes
-            }
-        }
-        copyPrefix("ui/", "ui/")
-        copyPrefix("textures_uidx/uidx/", "textures/uidx/")
-        copyPrefix("recipe_book/", "assets/uidx/textures/gui/container/recipe_book/")
-        copyPrefix("container/creative_inventory/", "assets/minecraft/textures/gui/container/creative_inventory/")
-        for ((path, bytes) in sourceContainers) {
-            val relative = path.removePrefix(sourcePrefix)
-            if (relative.isBlank() || !relative.endsWith(".png", true)) continue
-            val targetName = if (relative == "blast_furnace.png" || relative == "smoker.png") "furnace.png" else relative
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            if (bitmap == null) { warnings += "Swim Java inventory layout could not decode container texture '$relative'."; continue }
-            try {
-                val dimensions = intArrayOf(256, 512, 1024, 2048, 4096, 8192)
-                val averageDimension = (bitmap.width + bitmap.height) / 2
-                val dimension = dimensions.minBy { kotlin.math.abs(it - averageDimension) }
-                val output = if (bitmap.width == dimension && bitmap.height == dimension) bitmap else Bitmap.createScaledBitmap(bitmap, dimension, dimension, false)
-                bedrock["assets/minecraft/textures/gui/container/$targetName"] = encodePng(output)
-                if (output !== bitmap) output.recycle()
-            } finally { bitmap.recycle() }
-        }
-        val generic = sourceContainers[sourcePrefix + "generic_54.png"]
-        if (generic != null) {
-            bedrock["assets/uidx/textures/gui/container/generic_54.png"] = generic
-            bedrock["assets/uidx/textures/gui/container/ender_chest.png"] = generic
-            bedrock["assets/uidx/textures/gui/container/small_chest.png"] = generic
-        } else {
-            copyPrefix("assets/container/", "assets/minecraft/textures/gui/container/")
-        }
-        val globalPath = "ui/_global_variables.json"
-        val global = bedrock[globalPath]?.toString(Charsets.UTF_8)
-        if (global != null) {
-            var updated = global ?: ""
-            for ((path, bytes) in sourceContainers) {
-                val fileName = path.substringAfterLast('/').removeSuffix(".png").let { if (it == "blast_furnace" || it == "smoker") "furnace" else it }
-                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
-                val averageDimension = (bitmap.width + bitmap.height) / 2
-                val dimension = intArrayOf(256, 512, 1024, 2048, 4096, 8192).minBy { kotlin.math.abs(it - averageDimension) }
-                bitmap.recycle()
-                val variable = "\$" + fileName + "_resolution"
-                updated = updated.replace("\"" + variable + "\": \"256x\",", "\"" + variable + "\": \"" + dimension + "x\",")
-            }
-            bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
-        } else warnings += "Swim UI archive is missing ui/_global_variables.json; container texture resolution variables may not be updated."
-        if (sourceContainers.isEmpty()) warnings += "No Java container textures were found; Swim's default UI assets were installed."
-        return sourceContainers.size
-    }
-
-
-    private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>, removeContainer: Boolean) {
+    private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>) {
         val obsoleteFolders = setOf(
             "particles", "forcefield", "server_selection", "book", "demo_background",
             "stream_indicator", "spectator_widgets", "title", "presets", "container",
             "achievement", "lunar"
         )
+        val obsoleteGuiTextures = setOf(
+            "stream_indicator.png", "spectator_widgets.png", "server_selection.png",
+            "resource_packs.png", "demo_background.png", "book.png"
+        )
         val remove = bedrock.keys.filter { path ->
             val segments = path.split('/')
-            segments.any { it in obsoleteFolders && (it != "container" || removeContainer) } ||
+            segments.any { it in obsoleteFolders } ||
                 (segments.contains("gui") && segments.contains("resource_packs")) ||
-                (segments.contains("textures") && segments.contains("effect"))
+                (segments.contains("textures") && segments.contains("effect")) ||
+                (segments.contains("textures") && segments.contains("particles") && segments.last() == "footprint.png") ||
+                (segments.contains("textures") && segments.contains("gui") && segments.last() in obsoleteGuiTextures)
         }
         remove.forEach { bedrock.remove(it) }
     }
