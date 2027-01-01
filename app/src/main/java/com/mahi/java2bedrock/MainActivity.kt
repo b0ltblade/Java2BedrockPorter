@@ -270,29 +270,38 @@ class MainActivity : ComponentActivity() {
                                 Text("SKY CONVERSION", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                 Text("What skies to port", fontWeight = FontWeight.SemiBold)
                                 Text("Choose which Java sky should be converted into Bedrock cubemaps.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-                                @androidx.compose.runtime.Composable
-                                fun SkyChoiceRow(options: List<Pair<String, String>>) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        options.forEach { (value, label) ->
-                                            Box(
-                                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                                                    .background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent)
-                                                    .clickable {
-                                                        skyMode = value
-                                                        preferences.edit().putString("sky_mode", value).apply()
-                                                    }.padding(vertical = 13.dp, horizontal = 1.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                                            }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf("sunrise" to "SUNRISE", "noon" to "NOON", "sunset" to "SUNSET", "midnight" to "MIDNIGHT").forEach { (value, label) ->
+                                        Box(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                                .background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent)
+                                                .clickable { skyMode = value; preferences.edit().putString("sky_mode", value).apply() }
+                                                .padding(vertical = 13.dp, horizontal = 1.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
-                                SkyChoiceRow(listOf("sunrise" to "SUNRISE", "noon" to "NOON", "sunset" to "SUNSET", "midnight" to "MIDNIGHT"))
-                                SkyChoiceRow(listOf("daynight" to "DAY & NIGHT", "all" to "ALL", "ask" to "ASK"))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    listOf("daynight" to "DAY & NIGHT", "all" to "ALL", "ask" to "ASK").forEach { (value, label) ->
+                                        Box(
+                                            modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                                .background(if (skyMode == value) Color(0xFF19C900) else Color.Transparent)
+                                                .clickable { skyMode = value; preferences.edit().putString("sky_mode", value).apply() }
+                                                .padding(vertical = 13.dp, horizontal = 1.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(label, color = if (skyMode == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                }
                                 Text("Day & Night exports noon and midnight. All exports all four snapshots. Ask lets you choose when converting.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
