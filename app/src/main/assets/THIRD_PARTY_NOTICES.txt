@@ -1,3 +1,7 @@
+Swim Porter UI support assets (port/assets.zip)
+Source: https://github.com/Swim-Services/swim_porter
+The bundled UI support assets are distributed under the MIT License.
+
 MIT License
 
 Copyright (c) 2024 Swim Services
