@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 41
-        versionName = "0.2.40" // Removed Java inventory layout; preserved Bedrock container pipeline
+        versionName = "0.2.40" // Separate Bedrock and Java inventory layouts; Bedrock remains default
     }
     buildFeatures { compose = true }
     compileOptions {
