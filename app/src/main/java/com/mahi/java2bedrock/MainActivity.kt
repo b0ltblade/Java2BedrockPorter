@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
         var details by remember { mutableStateOf<List<String>>(emptyList()) }
         var resultSummary by remember { mutableStateOf("") }
         var screen by remember { mutableStateOf("home") }
-        var skyMode by remember { mutableStateOf(preferences.getString("sky_mode", "daynight")?.let { if (it == "both") "daynight" else it } ?: "daynight") }
+        var skyMode by remember { mutableStateOf(when (preferences.getString("sky_mode", "daynight")) { "noon" -> "day"; "midnight" -> "night"; "both", "all" -> "daynight"; "day", "night", "daynight", "ask" -> preferences.getString("sky_mode", "daynight")!!; else -> "daynight" }) }
         var blockAnimationEnabled by remember { mutableStateOf(preferences.getBoolean("block_animation", true)) }
         var inventoryLayout by remember { mutableStateOf(preferences.getString("inventory_layout", "bedrock") ?: "bedrock") }
         var skyPromptType by remember { mutableStateOf("") }
