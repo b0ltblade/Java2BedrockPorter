@@ -3697,6 +3697,11 @@ object PackConverter {
      * Java and Bedrock layouts are handled separately by selecting their own
      * UI definition trees; image assets and non-text controls are untouched.
      */
+    /**
+     * Recolors text controls throughout the active UI resource set.
+     * Java and Bedrock layouts are handled separately by selecting their own
+     * UI definition trees; image assets and non-text controls are untouched.
+     */
     private fun applyMenuButtonTextFix(
         bedrock: MutableMap<String, ByteArray>,
         inventoryLayout: String,
@@ -3713,53 +3718,33 @@ object PackConverter {
         var changedControls = 0
 
         for (path in uiPaths) {
-            val bytes = bedrock[path] ?: continue
-            val source = bytes.toString(Charsets.UTF_8)
-            if (path.endsWith(".uidx", true)) {
-                // UIDX files use text_color for text controls. Replacing this
-                // property globally is safe: it does not affect texture colors.
-                val updated = Regex(
-                    "(\\\"(?:text_color|label_color)\\\"\\s*:\\s*)\\\"(?:\\\\.|[^\\\"])*\\\""
-                ).replace(source) { match ->
-                    if (match.value.endsWith("\\\"#FFFFFF\\\"")) match.value
-                    else {
-                        changedControls++
-                        match.groupValues[1] + "\\\"#FFFFFF\\\""
-                    }
-                }
-                if (updated != source) {
-                    bedrock[path] = updated.toByteArray(Charsets.UTF_8)
+            val source = bedrock[path]?.toString(Charsets.UTF_8) ?: continue
+            val parsed = runCatching { JSONObject(source) }.getOrNull()
+            if (parsed != null) {
+                val count = recolorUiTextNodes(parsed)
+                if (count > 0) {
+                    bedrock[path] = parsed.toString(2).toByteArray(Charsets.UTF_8)
                     changedFiles++
+                    changedControls += count
                 }
                 continue
             }
 
-            val transformed = runCatching {
-                val root = JSONObject(source)
-                val count = recolorUiTextNodes(root)
-                if (count > 0) root.toString(2) to count else null
-            }.getOrNull()
-            if (transformed != null) {
-                bedrock[path] = transformed.first.toByteArray(Charsets.UTF_8)
+            // UIDX/JSONC variants that cannot be parsed by org.json still
+            // receive the explicit text-color property update, without
+            // touching generic color properties used by textures or panels.
+            val updated = Regex(
+                "(\\\"(?:[A-Za-z0-9_]*text_color|[A-Za-z0-9_]*label_color)\\\"\\s*:\\s*)\\\"(?:\\\\.|[^\\\"])*\\\""
+            ).replace(source) { match ->
+                if (match.value.endsWith("\\\"#FFFFFF\\\"")) match.value
+                else {
+                    changedControls++
+                    match.groupValues[1] + "\\\"#FFFFFF\\\""
+                }
+            }
+            if (updated != source) {
+                bedrock[path] = updated.toByteArray(Charsets.UTF_8)
                 changedFiles++
-                changedControls += transformed.second
-            } else {
-                // Some UI JSON variants contain comments or non-standard
-                // formatting. Keep them intact and still recolor explicit
-                // text_color properties without touching generic color fields.
-                val updated = Regex(
-                    "(\\\"(?:text_color|label_color)\\\"\\s*:\\s*)\\\"(?:\\\\.|[^\\\"])*\\\""
-                ).replace(source) { match ->
-                    if (match.value.endsWith("\\\"#FFFFFF\\\"")) match.value
-                    else {
-                        changedControls++
-                        match.groupValues[1] + "\\\"#FFFFFF\\\""
-                    }
-                }
-                if (updated != source) {
-                    bedrock[path] = updated.toByteArray(Charsets.UTF_8)
-                    changedFiles++
-                }
             }
         }
 
@@ -3768,7 +3753,7 @@ object PackConverter {
         }
     }
 
-    /** Walk Bedrock/Java UI JSON and set only text-control colors to white. */
+    /** Walk UI JSON and set only text-control colors and named text-color variables to white. */
     private fun recolorUiTextNodes(value: Any?): Int {
         var changed = 0
         when (value) {
@@ -3790,11 +3775,10 @@ object PackConverter {
                     }
                 }
 
-                // Text color fields are unambiguous even in templates whose
-                // control type is inherited from a parent definition.
                 val keys = value.keys().asSequence().toList()
                 for (key in keys) {
-                    if (key == "text_color" || key == "label_color") {
+                    if (key.endsWith("_text_color") || key.endsWith("_label_color") ||
+                        key == "text_color" || key == "label_color") {
                         if (value.optString(key) != "#FFFFFF") {
                             value.put(key, "#FFFFFF")
                             changed++
