@@ -258,13 +258,6 @@ object PackConverter {
      * map while preserving the full source RGB image, including dirt pixels.
      */
     /**
-     * Builds Bedrock's single grass-side texture from Java's base and overlay.
-     * RGB is a normal alpha composite (overlay over the original base), while
-     * the output alpha is deliberately the overlay alpha mask. Bedrock's
-     * terrain atlas overlay_color uses that alpha to tint only the grass pixels;
-     * transparent dirt pixels retain the base RGB and remain untinted.
-     */
-    /**
      * Java splits grass-side into a base texture and a grayscale overlay.
      * Composite the visible overlay pixels over the base using normal source-over
      * alpha blending. Fully transparent overlay pixels are skipped by the blend,
