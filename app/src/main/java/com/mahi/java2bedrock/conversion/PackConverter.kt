@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null, fixMenuButtonText: Boolean = false, bedrockUiTextGlobals: ByteArray? = null, javaUiTextGlobals: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null, fixMenuButtonText: Boolean = false, bedrockUiTextGlobals: ByteArray? = null, javaUiTextGlobals: ByteArray? = null, addNetheriteArmor: Boolean = false): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -95,7 +95,7 @@ object PackConverter {
         val advancedIconCount = convertXpAndCrosshair(files, root, bedrock, warnings)
         val experienceAssetCount = convertExperienceBarAssets(files, root, bedrock, warnings)
         val potionTextureCount = generatePotionVariants(bedrock, warnings)
-        val armorCount = convertArmor(files, root, bedrock, warnings)
+        val armorCount = convertArmor(files, root, bedrock, warnings) + if (addNetheriteArmor) generateNetheriteVariants(bedrock, warnings) else 0
         val bedTextureCount = convertBedTextures(files, root, bedrock, warnings)
         val portingUiCount: Int
         val containerUiCount: Int
@@ -2398,6 +2398,18 @@ object PackConverter {
             else warnings += "Armor texture collision at $targetName; the first file was kept."
         }
 
+        val modernArmorPrefix = "${root}assets/minecraft/textures/entity/equipment/"
+        val modernArmorMappings = mapOf(
+            "humanoid/diamond.png" to "diamond_1.png",
+            "humanoid_leggings/diamond.png" to "diamond_2.png",
+            "humanoid/netherite.png" to "netherite_1.png",
+            "humanoid_leggings/netherite.png" to "netherite_2.png"
+        )
+        for ((sourceName, targetName) in modernArmorMappings) {
+            val bytes = files[modernArmorPrefix + sourceName] ?: continue
+            if (bedrock.putIfAbsent("textures/models/armor/$targetName", bytes) == null) copied++
+        }
+
         // Worn leather armor: composite the untouched Java overlay on top of
         // the base texture, then keep the combined image at leather_1/2.png.
         // The overlay file itself is not recolored, whitened or alpha-modified.
@@ -2494,6 +2506,102 @@ object PackConverter {
             }
         }
         return copied
+    }
+
+    /**
+     * Creates missing Netherite variants from the pack's own diamond textures.
+     * The six-stop luminance palette was sampled from vanilla 1.21-pre3 Netherite
+     * armor layers and item sprites. Alpha and pixel dimensions are kept unchanged.
+     */
+    private val vanillaNetheritePalette = arrayOf(
+        intArrayOf(10, 23, 17, 17),
+        intArrayOf(30, 36, 31, 32),
+        intArrayOf(50, 55, 48, 55),
+        intArrayOf(70, 77, 64, 67),
+        intArrayOf(90, 93, 86, 93),
+        intArrayOf(126, 134, 123, 134)
+    )
+
+    private fun generateNetheriteVariants(
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        val mappings = mutableListOf(
+            "textures/models/armor/diamond_1.png" to "textures/models/armor/netherite_1.png",
+            "textures/models/armor/diamond_2.png" to "textures/models/armor/netherite_2.png"
+        )
+        for (part in listOf("helmet", "chestplate", "leggings", "boots", "sword", "pickaxe", "axe", "shovel", "hoe")) {
+            mappings += "textures/items/diamond_${part}.png" to "textures/items/netherite_${part}.png"
+        }
+
+        var generated = 0
+        for ((sourcePath, targetPath) in mappings) {
+            if (bedrock.containsKey(targetPath)) continue
+            val sourceBytes = bedrock[sourcePath] ?: continue
+            val recolored = recolorWithVanillaNetheritePalette(sourceBytes)
+            if (recolored == null) {
+                warnings += "Could not decode $sourcePath; its Netherite variant was not generated."
+                continue
+            }
+            bedrock[targetPath] = recolored
+            generated++
+        }
+        if (generated > 0) {
+            warnings += "Generated $generated missing Netherite armor/tool texture(s) from the pack's diamond art using vanilla Netherite colors."
+        }
+        return generated
+    }
+
+    private fun recolorWithVanillaNetheritePalette(sourceBytes: ByteArray): ByteArray? {
+        val options = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inScaled = false
+        }
+        val source = BitmapFactory.decodeByteArray(sourceBytes, 0, sourceBytes.size, options) ?: return null
+        try {
+            val width = source.width
+            val height = source.height
+            if (width <= 0 || height <= 0 || width.toLong() * height.toLong() > 16_777_216L) return null
+            val pixels = IntArray(width * height)
+            source.getPixels(pixels, 0, width, 0, 0, width, height)
+
+            for (i in pixels.indices) {
+                val pixel = pixels[i]
+                val alpha = (pixel ushr 24) and 0xff
+                if (alpha == 0) continue
+
+                val red = (pixel ushr 16) and 0xff
+                val green = (pixel ushr 8) and 0xff
+                val blue = pixel and 0xff
+                val luminance = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+                var upper = 1
+                while (upper < vanillaNetheritePalette.size - 1 &&
+                    luminance > vanillaNetheritePalette[upper][0]) {
+                    upper++
+                }
+                val lowerStop = vanillaNetheritePalette[upper - 1]
+                val upperStop = vanillaNetheritePalette[upper]
+                val range = (upperStop[0] - lowerStop[0]).coerceAtLeast(1)
+                val amount = ((luminance - lowerStop[0]) / range).coerceIn(0f, 1f)
+
+                val mappedRed = (lowerStop[1] + (upperStop[1] - lowerStop[1]) * amount + 0.5f).toInt()
+                val mappedGreen = (lowerStop[2] + (upperStop[2] - lowerStop[2]) * amount + 0.5f).toInt()
+                val mappedBlue = (lowerStop[3] + (upperStop[3] - lowerStop[3]) * amount + 0.5f).toInt()
+                pixels[i] = (alpha shl 24) or
+                    (mappedRed.coerceIn(0, 255) shl 16) or
+                    (mappedGreen.coerceIn(0, 255) shl 8) or
+                    mappedBlue.coerceIn(0, 255)
+            }
+
+            val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            output.setPixels(pixels, 0, width, 0, 0, width, height)
+            val encoded = encodePng(output)
+            output.recycle()
+            return encoded
+        } finally {
+            source.recycle()
+        }
     }
 
     /** Writes an uncompressed 32-bit top-left-origin TGA with BGRA pixels. */
