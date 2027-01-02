@@ -1,0 +1,503 @@
+{
+  "$generic_button_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$main_menu_button_default_color": [
+    1,
+    1,
+    1
+  ],
+  "$main_menu_button_hover_color": [
+    1,
+    1,
+    1
+  ],
+  "$main_menu_button_preesed_color": [
+    1,
+    1,
+    1
+  ],
+  "$main_menu_button_locked_color": [
+    1,
+    1,
+    1
+  ],
+  "$light_button_default_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$light_button_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$light_button_pressed_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$light_button_locked_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$light_toggle_default_text_color": [
+    0.3,
+    0.3,
+    0.3
+  ],
+  "$light_toggle_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$light_toggle_checked_default_text_color": [
+    0.1216,
+    0.1216,
+    0.1216
+  ],
+  "$light_toggle_checked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$dark_button_default_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$dark_button_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$dark_button_pressed_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$dark_button_locked_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$dark_toggle_default_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$dark_toggle_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$dark_toggle_checked_default_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$dark_toggle_checked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$light_button_secondary_default_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$light_button_secondary_hover_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$light_button_secondary_pressed_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$light_button_secondary_locked_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$dark_button_secondary_default_text_color": [
+    0.7,
+    0.7,
+    0.7,
+    1
+  ],
+  "$dark_button_secondary_hover_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$dark_button_secondary_pressed_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$dark_button_secondary_locked_text_color": [
+    0.7,
+    0.7,
+    0.7
+  ],
+  "$title_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$pocket_title_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$main_header_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$sub_header_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_unchecked_text_color": [
+    0.8784,
+    0.8784,
+    0.8784
+  ],
+  "$tab_unchecked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_unchecked_locked_text_color": [
+    0.8784,
+    0.8784,
+    0.8784
+  ],
+  "$tab_unchecked_locked_hover_text_color": [
+    0.8784,
+    0.8784,
+    0.8784
+  ],
+  "$tab_checked_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_checked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_checked_locked_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_checked_locked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_secondary_unchecked_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_secondary_unchecked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_secondary_unchecked_locked_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_secondary_unchecked_locked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_secondary_checked_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_secondary_checked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_secondary_checked_locked_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$tab_secondary_checked_locked_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$item_hover_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$pocket_item_details_color": [
+    1,
+    1,
+    1
+  ],
+  "$tool_tip_text": [
+    1,
+    1,
+    1
+  ],
+  "$structure_editor_text": [
+    1,
+    1,
+    1
+  ],
+  "$text_box_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$text_box_locked_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$place_holder_text_color": [
+    0.851,
+    0.851,
+    0.851
+  ],
+  "$title_command_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$subtitle_command_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$boss_name_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$body_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$portfolio_body_text_color": [
+    0.74,
+    0.64,
+    0.53
+  ],
+  "$dark_body_text_color": [
+    0.3,
+    0.3,
+    0.3
+  ],
+  "$dark_grid_item_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$light_grid_item_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$beacon_power_title_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$gamepad_button_generic_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$gamepad_a_button_text_color": [
+    0,
+    1,
+    0
+  ],
+  "$gamepad_b_button_text_color": [
+    1,
+    0,
+    0
+  ],
+  "$gamepad_x_button_text_color": [
+    0,
+    0,
+    1
+  ],
+  "$gamepad_y_button_text_color": [
+    1,
+    1,
+    0
+  ],
+  "$gamepad_description_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$achievement_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$xbl_signin_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$toast_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$chat_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$hud_gamertag_color": [
+    1,
+    1,
+    1
+  ],
+  "$death_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$loading_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$feed_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$alert_label_text_color": [
+    0,
+    0,
+    0
+  ],
+  "$book_page_number_color": [
+    0.74,
+    0.64,
+    0.53
+  ],
+  "$book_page_text_color": [
+    0,
+    0,
+    0
+  ],
+  "$book_title_color": [
+    1,
+    1,
+    1
+  ],
+  "$book_title_placeholder_color": [
+    0.667,
+    0.667,
+    0.667
+  ],
+  "$book_title_label_color": [
+    1,
+    1,
+    1
+  ],
+  "$book_author_color": [
+    1,
+    1,
+    1
+  ],
+  "$book_author_label_color": [
+    0.667,
+    0.667,
+    0.667
+  ],
+  "$book_warning_color": [
+    1,
+    1,
+    1
+  ],
+  "$npc_dialog_text_color": [
+    0,
+    0,
+    0
+  ],
+  "$npc_url_text_color": [
+    0,
+    0,
+    1
+  ],
+  "$wtc_pack_desc_text_color": [
+    0.75,
+    0.75,
+    0.75
+  ],
+  "$item_lock_notification_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$anvil_cost_fail_text_color": [
+    1,
+    0.375,
+    0.375
+  ],
+  "$sign_edit_text_color": [
+    1,
+    1,
+    1
+  ],
+  "$enchanting_runes_default_color": [
+    0.4,
+    0.36,
+    0.3
+  ],
+  "$enchanting_runes_hover_color": [
+    1,
+    1,
+    0.5
+  ],
+  "$enchanting_runes_locked_color": [
+    0.2,
+    0.18,
+    0.14
+  ],
+  "$enchanting_cost_locked_color": [
+    0.25,
+    0.5,
+    0.06
+  ],
+  "$vdx_inventory_title_text_color": [
+    0.3,
+    0.3,
+    0.3
+  ],
+  "$vdx_container_title_text_color": [
+    0.3,
+    0.3,
+    0.3
+  ]
+}
