@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null, fixMenuButtonText: Boolean = false, bedrockUiTextGlobals: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null, fixMenuButtonText: Boolean = false, bedrockUiTextGlobals: ByteArray? = null, javaUiTextGlobals: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -153,7 +153,7 @@ object PackConverter {
         }
 
         removeObsoleteJavaAssets(bedrock, inventoryLayout == "bedrock")
-        if (fixMenuButtonText) uiAssetCount += applyMenuButtonTextFix(bedrock, inventoryLayout, warnings, bedrockUiTextGlobals)
+        if (fixMenuButtonText) uiAssetCount += applyMenuButtonTextFix(bedrock, inventoryLayout, warnings, bedrockUiTextGlobals, javaUiTextGlobals)
         val packName = requestedName.ifBlank { "Converted Java Pack" }
         bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
         ZipOutputStream(output).use { out ->
@@ -263,6 +263,13 @@ object PackConverter {
      * alpha blending. Fully transparent overlay pixels are skipped by the blend,
      * leaving the original dirt pixels underneath untouched.
      */
+    /**
+     * Prepares Java's split grass-side texture for Bedrock's terrain-atlas
+     * overlay_color behavior. The RGB channels retain the correctly composited
+     * grass/dirt image, while alpha is taken from the Java overlay as a tint
+     * mask. Transparent dirt pixels keep their hidden RGB values; Bedrock uses
+     * the alpha as tint intensity and renders the resulting atlas texture opaque.
+     */
     private fun applyGrassTextureCompatibility(
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
@@ -289,22 +296,38 @@ object PackConverter {
                 overlay = Bitmap.createScaledBitmap(overlayOriginal, base.width, base.height, false)
             }
 
-            // Draw the base first, then draw the overlay with SRC_OVER. Pixels
-            // whose overlay alpha is zero contribute nothing at all, so they
-            // cannot erase the dirt texture. Visible grayscale pixels replace
-            // the matching grass region while the base remains underneath.
-            val output = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(output)
-            val paint = android.graphics.Paint().apply {
-                isAntiAlias = false
-                isFilterBitmap = false
-                isDither = false
-                alpha = 255
-                xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_OVER)
+            val width = base.width
+            val height = base.height
+            val basePixels = IntArray(width * height)
+            val overlayPixels = IntArray(width * height)
+            base.getPixels(basePixels, 0, width, 0, 0, width, height)
+            overlay.getPixels(overlayPixels, 0, width, 0, 0, width, height)
+            val outputPixels = IntArray(width * height)
+
+            for (i in outputPixels.indices) {
+                val basePixel = basePixels[i]
+                val overlayPixel = overlayPixels[i]
+                val maskAlpha = (overlayPixel ushr 24) and 0xff
+                val inverseAlpha = 255 - maskAlpha
+
+                fun channel(shift: Int): Int {
+                    val baseChannel = (basePixel ushr shift) and 0xff
+                    val overlayChannel = (overlayPixel ushr shift) and 0xff
+                    return (overlayChannel * maskAlpha + baseChannel * inverseAlpha + 127) / 255
+                }
+
+                // Keep the source-over RGB result, but use the overlay alpha as
+                // the terrain-atlas tint mask. In fully transparent dirt regions
+                // the base RGB is deliberately retained under alpha=0.
+                outputPixels[i] = (maskAlpha shl 24) or
+                    (channel(16) shl 16) or
+                    (channel(8) shl 8) or
+                    channel(0)
             }
-            canvas.drawBitmap(base, 0f, 0f, paint)
-            canvas.drawBitmap(overlay, 0f, 0f, paint)
-            paint.xfermode = null
+
+            val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            output.setPremultiplied(false)
+            output.setPixels(outputPixels, 0, width, 0, 0, width, height)
             bedrock[sidePath] = encodePng(output)
             output.recycle()
             return 1
@@ -3720,7 +3743,8 @@ object PackConverter {
         bedrock: MutableMap<String, ByteArray>,
         inventoryLayout: String,
         warnings: MutableSet<String>,
-        bedrockUiTextGlobals: ByteArray?
+        bedrockUiTextGlobals: ByteArray?,
+        javaUiTextGlobals: ByteArray?
     ): Int {
         val globalPath = "ui/_global_variables.json"
         if (inventoryLayout == "java") {
@@ -3728,17 +3752,17 @@ object PackConverter {
                 warnings += "Fix UI Text Color could not find ui/_global_variables.json in the Java layout resources."
                 return 0
             }
-            val source = bytes.toString(Charsets.UTF_8)
-            val updated = copyUiPropertyValue(
-                source,
-                "\$main_menu_button_default_color",
-                "\$main_menu_button_hover_color"
-            )
-            if (updated == null) {
-                warnings += "Fix UI Text Color could not find both main_menu_button_default_color and main_menu_button_hover_color in the Java UI global variables."
+            val overrides = javaUiTextGlobals ?: run {
+                warnings += "Fix UI Text Color could not load the bundled Java UI text-color variables."
                 return 0
             }
-            if (updated != source) bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
+            val source = bytes.toString(Charsets.UTF_8)
+            val updated = mergeUiGlobalVariableOverrides(source, overrides.toString(Charsets.UTF_8))
+            if (updated == source) {
+                warnings += "Fix UI Text Color did not find any matching Java UI text variables to update."
+                return 0
+            }
+            bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
             return 0
         }
 
