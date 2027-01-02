@@ -252,48 +252,10 @@ object PackConverter {
         return converted
     }
 
+
     /**
-     * Converts Java grass textures to Bedrock's separate placed/held grass assets.
-     * The Java side PNG supplies the full-color dirt and its green channel; the
-     * companion TGA supplies the alpha mask identifying the grass overlay.
-     */
-    /**
-     * Reproduces Swim Pack Porter's grass-side conversion:
-     * start with dirt, lower its non-transparent pixels to alpha=1, then
-     * composite the Java grass-side overlay over it using nearest-neighbor
-     * scaling and write the result as a 32-bit TGA.
-     *
-     * Modern grass_block_* names are normalized in convertTextures(); legacy
-     * grass_* names already use the canonical paths below.
-     */
-    /**
-     * Reproduces Swim Pack Porter's grass-side conversion:
-     * copy dirt, set every non-transparent base pixel's alpha to 1, then
-     * composite the grass-side overlay over it using nearest-neighbor scaling.
-     * The result is written as a 32-bit TGA.
-     *
-     * Modern grass_block_* names are normalized in convertTextures(); legacy
-     * grass_* names already use the canonical paths below.
-     */
-    /**
-     * Independent grass-side conversion based on Swedeachu's open-source
-     * Pack-Porter-Engine: render the source dirt base at 20% opacity, then
-     * composite the source grass-side overlay at full opacity after nearest-
-     * neighbour scaling. This replaces the previous direct grass_side-to-TGA
-     * shortcut. Modern and legacy names are normalized before this stage.
-     */
-    /**
-     * Preserve Java grass textures as separate Bedrock assets.
-     * The supplied reference output copies grass_side, grass_side_overlay,
-     * grass_side_snowed and grass_top unchanged; it does not composite dirt
-     * and overlay into a TGA. Modern grass_block_* names are normalized earlier.
-     */
-    /**
-     * Convert Java's separate grass-side overlay into Bedrock's alpha-masked
-     * grass-side texture. Keep every RGB value from grass_side.png (including
-     * the dirt pixels) and take only the alpha mask from grass_side_overlay.png.
-     * Bedrock's vanilla terrain_texture.json uses overlay_color, which uses
-     * this alpha channel to tint only the grass portion.
+     * Uses the Java grass-side overlay's alpha as Bedrock's alpha-masked tint
+     * map while preserving the full source RGB image, including dirt pixels.
      */
     private fun applyGrassTextureCompatibility(
         bedrock: MutableMap<String, ByteArray>,
