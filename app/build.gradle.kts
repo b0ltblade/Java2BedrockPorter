@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.2.40" // Separate Bedrock and Java inventory layouts; Bedrock remains default
+        versionCode = 42
+        versionName = "0.2.41" // Leather armor item and wearable overlays
     }
     buildFeatures { compose = true }
     compileOptions {
