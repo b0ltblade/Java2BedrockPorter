@@ -309,7 +309,7 @@ class MainActivity : ComponentActivity() {
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     Text("MENU", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                                    Text("Fix Menu Button Text", fontWeight = FontWeight.SemiBold)
+                                    Text("Fix UI Text Color", fontWeight = FontWeight.SemiBold)
                                     Text("Makes all UI text white for better readability, including menu, inventory, container, dialog and tooltip text. It does not recolor textures, button backgrounds or icons.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         listOf(false to "NO", true to "YES").forEach { (value, label) ->
