@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
         var skyMode by remember { mutableStateOf(when (preferences.getString("sky_mode", "daynight")) { "noon" -> "day"; "midnight" -> "night"; "both", "all" -> "daynight"; "day", "night", "daynight", "ask" -> preferences.getString("sky_mode", "daynight")!!; else -> "daynight" }) }
         var blockAnimationEnabled by remember { mutableStateOf(preferences.getBoolean("block_animation", true)) }
         var inventoryLayout by remember { mutableStateOf(preferences.getString("inventory_layout", "bedrock") ?: "bedrock") }
+        var fixMenuButtonText by remember { mutableStateOf(preferences.getBoolean("fix_menu_button_text", false)) }
         var skyPromptType by remember { mutableStateOf("") }
         var detectedSky by remember { mutableStateOf(PackConverter.SkyAvailability(false, false)) }
         var activeSkyChoice by remember { mutableStateOf("both") }
@@ -108,7 +109,7 @@ class MainActivity : ComponentActivity() {
                                 val guiBase = assets.open("gui.png").use { it.readBytes() }
                                 val portingUi = assets.open("Porting_resources.zip").use { it.readBytes() }
                                 val javaLayoutResources = assets.open("java layout resources.zip").use { it.readBytes() }
-                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources)
+                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources, fixMenuButtonText)
                             } }
                         }
                         resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " wearable armor textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
@@ -302,7 +303,21 @@ class MainActivity : ComponentActivity() {
                                             }
                                         }
                                     }
-                                    Text(if (inventoryLayout == "bedrock") "Uses the current Bedrock-native container layout." else "Uses the bundled Java layout resources for Java-style container screens. Menu buttons remain unchanged.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                    Text(if (inventoryLayout == "bedrock") "Uses the current Bedrock-native container layout." else "Uses the bundled Java layout resources for Java-style container screens.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("MENU", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    Text("Fix Menu Button Text", fontWeight = FontWeight.SemiBold)
+                                    Text("Makes text on menu buttons such as Play, Resume and Settings white for better readability. It does not recolor button backgrounds or ordinary menu labels.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        listOf(false to "NO", true to "YES").forEach { (value, label) ->
+                                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (fixMenuButtonText == value) Color(0xFF19C900) else Color.Transparent).clickable { fixMenuButtonText = value; preferences.edit().putBoolean("fix_menu_button_text", value).apply() }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                                                Text(label, color = if (fixMenuButtonText == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
