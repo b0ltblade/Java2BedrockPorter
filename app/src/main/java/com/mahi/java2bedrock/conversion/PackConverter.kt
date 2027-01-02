@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null, fixMenuButtonText: Boolean = false): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -153,6 +153,7 @@ object PackConverter {
         }
 
         removeObsoleteJavaAssets(bedrock, inventoryLayout == "bedrock")
+        if (fixMenuButtonText) applyMenuButtonTextFix(bedrock, inventoryLayout, warnings)
         val packName = requestedName.ifBlank { "Converted Java Pack" }
         bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
         ZipOutputStream(output).use { out ->
@@ -287,13 +288,60 @@ object PackConverter {
      * grass_side_snowed and grass_top unchanged; it does not composite dirt
      * and overlay into a TGA. Modern grass_block_* names are normalized earlier.
      */
+    /**
+     * Convert Java's separate grass-side overlay into Bedrock's alpha-masked
+     * grass-side texture. Keep every RGB value from grass_side.png (including
+     * the dirt pixels) and take only the alpha mask from grass_side_overlay.png.
+     * Bedrock's vanilla terrain_texture.json uses overlay_color, which uses
+     * this alpha channel to tint only the grass portion.
+     */
     private fun applyGrassTextureCompatibility(
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
     ): Int {
-        // Keep independently copied source PNGs and alpha channels intact.
-        return 0
+        val sidePath = "textures/blocks/grass_side.png"
+        val overlayPath = "textures/blocks/grass_side_overlay.png"
+        val sideBytes = bedrock[sidePath] ?: return 0
+        val overlayBytes = bedrock[overlayPath] ?: run {
+            warnings += "Grass side texture was found without grass_side_overlay.png; its original alpha channel was retained."
+            return 0
+        }
+        val side = BitmapFactory.decodeByteArray(sideBytes, 0, sideBytes.size)
+        val overlayOriginal = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
+        if (side == null || overlayOriginal == null) {
+            side?.recycle()
+            overlayOriginal?.recycle()
+            warnings += "Could not decode grass_side.png or grass_side_overlay.png; original grass textures were retained."
+            return 0
+        }
+        var overlay = overlayOriginal
+        try {
+            if (overlayOriginal.width != side.width || overlayOriginal.height != side.height) {
+                overlay = Bitmap.createScaledBitmap(overlayOriginal, side.width, side.height, false)
+            }
+            val count = side.width * side.height
+            val basePixels = IntArray(count)
+            val maskPixels = IntArray(count)
+            side.getPixels(basePixels, 0, side.width, 0, 0, side.width, side.height)
+            overlay.getPixels(maskPixels, 0, side.width, 0, 0, side.width, side.height)
+            for (i in 0 until count) {
+                val maskAlpha = (maskPixels[i] ushr 24) and 0xff
+                // Preserve source RGB even where alpha becomes zero: Bedrock's
+                // overlay_color needs the hidden dirt RGB beneath transparent pixels.
+                basePixels[i] = (basePixels[i] and 0x00ffffff) or (maskAlpha shl 24)
+            }
+            val output = Bitmap.createBitmap(side.width, side.height, Bitmap.Config.ARGB_8888)
+            output.setPixels(basePixels, 0, side.width, 0, 0, side.width, side.height)
+            bedrock[sidePath] = encodePng(output)
+            output.recycle()
+            return 1
+        } finally {
+            if (overlay !== overlayOriginal) overlay.recycle()
+            overlayOriginal.recycle()
+            side.recycle()
+        }
     }
+
 
     private data class JavaAnimationFrame(val index: Int, val duration: Int)
 
@@ -3676,6 +3724,107 @@ object PackConverter {
         return sourceContainers.size
     }
 
+
+    /**
+     * Recolors only the shared menu-button label template, not button textures
+     * or ordinary labels. The Java layout has its own UIDX button templates;
+     * the Bedrock layout uses the vanilla common_buttons JSON template.
+     */
+    private fun applyMenuButtonTextFix(
+        bedrock: MutableMap<String, ByteArray>,
+        inventoryLayout: String,
+        warnings: MutableSet<String>
+    ) {
+        if (inventoryLayout == "java") {
+            val path = "uidx/common_sections/ui_template_buttons.uidx"
+            val source = bedrock[path]?.toString(Charsets.UTF_8)
+            if (source == null) {
+                warnings += "Fix Menu Button Text was enabled, but the Java UI button template was not found."
+                return
+            }
+            var updated = source
+            val replacements = listOf(
+                "\$text_color\": \"\$main_menu_button_default_color" to "\$text_color\": \"#FFFFFF",
+                "\$text_color\": \"\$main_menu_button_hover_color" to "\$text_color\": \"#FFFFFF",
+                "\$text_color\": \"\$main_menu_button_preesed_color" to "\$text_color\": \"#FFFFFF",
+                "\$text_color\": \"\$main_menu_button_locked_color" to "\$text_color\": \"#FFFFFF"
+            )
+            var changed = 0
+            for ((old, new) in replacements) {
+                val count = updated.split(old).size - 1
+                if (count > 0) {
+                    updated = updated.replace(old, new)
+                    changed += count
+                }
+            }
+            if (changed == 0) warnings += "Fix Menu Button Text was enabled, but no Java menu-button text color variables matched the bundled UIDX template."
+            else bedrock[path] = updated.toByteArray(Charsets.UTF_8)
+        } else {
+            val defsPath = "ui/_ui_defs.json"
+            val source = bedrock[defsPath]?.toString(Charsets.UTF_8)
+            if (source == null) {
+                warnings += "Fix Menu Button Text was enabled, but ui/_ui_defs.json was not found."
+                return
+            }
+            val uiFile = "ui/menu_button_text_fix.json"
+            val pattern = Regex("(\\\"ui_defs\\\"\\s*:\\s*\\[)")
+            val match = pattern.find(source)
+            if (match == null) {
+                warnings += "Fix Menu Button Text was enabled, but the UI definition index could not be updated."
+                return
+            }
+            val updatedDefs = if (source.contains("\\\"$uiFile\\\"")) source else {
+                source.replaceRange(match.range.last + 1, match.range.last + 1, "\\n    \\\"$uiFile\\\",")
+            }
+            val labelOverride = """{
+  "namespace": "common_buttons",
+  "new_ui_binding_button_label": {
+    "type": "label",
+    "layer": 2,
+    "text": "\$button_text",
+    "color": "#FFFFFF",
+    "\$font_type|default": "default",
+    "font_type": "\$font_type",
+    "font_size": "\$button_font_size",
+    "\$button_font_scale_factor|default": 1.0,
+    "font_scale_factor": "\$button_font_scale_factor",
+    "\$button_font_size|default": "normal",
+    "\$new_ui_label_offset|default": "\$button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}"""
+            bedrock[defsPath] = updatedDefs.toByteArray(Charsets.UTF_8)
+            bedrock[uiFile] = labelOverride.toByteArray(Charsets.UTF_8)
+        }
+    }
 
     private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>, removeContainer: Boolean) {
         val obsoleteFolders = setOf(
