@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
         var blockAnimationEnabled by remember { mutableStateOf(preferences.getBoolean("block_animation", true)) }
         var inventoryLayout by remember { mutableStateOf(preferences.getString("inventory_layout", "bedrock") ?: "bedrock") }
         var fixMenuButtonText by remember { mutableStateOf(preferences.getBoolean("fix_menu_button_text", false)) }
+        var addNetheriteArmor by remember { mutableStateOf(preferences.getBoolean("add_netherite_armor", false)) }
         var skyPromptType by remember { mutableStateOf("") }
         var detectedSky by remember { mutableStateOf(PackConverter.SkyAvailability(false, false)) }
         var activeSkyChoice by remember { mutableStateOf("both") }
@@ -83,15 +84,19 @@ class MainActivity : ComponentActivity() {
 
         val openPack = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) {
-                sourceUri = uri
                 val displayName = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 } ?: Uri.decode(uri.lastPathSegment ?: "Java Resource Pack").substringAfterLast(':')
-                sourceLabel = displayName
-                javaPackName = displayName.removeSuffix(".zip").removeSuffix(".ZIP").ifBlank { "Java Resource Pack" }
-                status = "Pack selected. Ready to convert."
-                details = emptyList()
-                resultSummary = ""
+                if (displayName.endsWith(".zip", ignoreCase = true)) {
+                    sourceUri = uri
+                    sourceLabel = displayName
+                    javaPackName = displayName.dropLast(4).ifBlank { "Java Resource Pack" }
+                    status = "Pack selected. Ready to convert."
+                    details = emptyList()
+                    resultSummary = ""
+                } else {
+                    status = "Please choose a .zip Java resource pack. .mcpack files cannot be used as source packs."
+                }
             }
         }
 
@@ -111,7 +116,7 @@ class MainActivity : ComponentActivity() {
                                 val javaLayoutResources = assets.open("java layout resources.zip").use { it.readBytes() }
                                 val bedrockUiTextGlobals = assets.open("ui/_global_variables.json").use { it.readBytes() }
                                 val javaUiTextGlobals = assets.open("ui/java_text_globals.json").use { it.readBytes() }
-                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources, fixMenuButtonText, bedrockUiTextGlobals, javaUiTextGlobals)
+                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources, fixMenuButtonText, bedrockUiTextGlobals, javaUiTextGlobals, addNetheriteArmor)
                             } }
                         }
                         resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " wearable armor textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
@@ -214,7 +219,7 @@ class MainActivity : ComponentActivity() {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text("SOURCE PACK", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                                 Text(sourceLabel)
-                                OutlinedButton(onClick = { openPack.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                                OutlinedButton(onClick = { openPack.launch(arrayOf("application/zip", "application/x-zip-compressed")) }, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
                                     Text("Choose Java ZIP")
                                 }
                                 Text("Bedrock pack name and description will be taken from the Java pack.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
@@ -244,7 +249,7 @@ class MainActivity : ComponentActivity() {
                                 Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
-                        Text("Java2Bedrock Porter · Development build 0.2.45", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                        Text("Java2Bedrock Porter · Development build 0.2.49", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                     } else if (screen == "settings") {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -306,6 +311,20 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                     Text(if (inventoryLayout == "bedrock") "Uses the current Bedrock-native container layout." else "Uses the bundled Java layout resources for Java-style container screens.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                            }
+                            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text("ARMOR & TOOLS", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    Text("Add netherite armor", fontWeight = FontWeight.SemiBold)
+                                    Text("Creates netherite-colored armor and tool textures from this pack's diamond textures when matching netherite textures are missing. The pack's original pixel details and transparency are preserved.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFF26342B)).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        listOf(false to "NO", true to "YES").forEach { (value, label) ->
+                                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (addNetheriteArmor == value) Color(0xFF19C900) else Color.Transparent).clickable { addNetheriteArmor = value; preferences.edit().putBoolean("add_netherite_armor", value).apply() }.padding(vertical = 14.dp), contentAlignment = Alignment.Center) {
+                                                Text(label, color = if (addNetheriteArmor == value) Color(0xFF071407) else Color(0xFFB8C6BC), fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
