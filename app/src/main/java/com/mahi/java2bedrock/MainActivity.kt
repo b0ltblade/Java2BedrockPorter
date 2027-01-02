@@ -95,6 +95,11 @@ class MainActivity : ComponentActivity() {
                     details = emptyList()
                     resultSummary = ""
                 } else {
+                    sourceUri = null
+                    sourceLabel = "No Java pack selected"
+                    javaPackName = "Java Resource Pack"
+                    resultSummary = ""
+                    details = emptyList()
                     status = "Please choose a .zip Java resource pack. .mcpack files cannot be used as source packs."
                 }
             }
