@@ -3736,10 +3736,10 @@ object PackConverter {
             val updated = Regex(
                 "(\\\"(?:[A-Za-z0-9_]*text_color|[A-Za-z0-9_]*label_color)\\\"\\s*:\\s*)\\\"(?:\\\\.|[^\\\"])*\\\""
             ).replace(source) { match ->
-                if (match.value.endsWith("\\\"#FFFFFF\\\"")) match.value
+                if (match.value.endsWith("\"#FFFFFF\"")) match.value
                 else {
                     changedControls++
-                    match.groupValues[1] + "\\\"#FFFFFF\\\""
+                    match.groupValues[1] + "\"#FFFFFF\""
                 }
             }
             if (updated != source) {
@@ -3764,12 +3764,14 @@ object PackConverter {
                 val isTextControl = type == "label" || type == "text" ||
                     (type == "button" && hasText)
 
-                if (isTextControl) {
-                    if (value.has("color") && value.optString("color") != "#FFFFFF") {
+                if (type == "label" || type == "text") {
+                    if (!value.has("color") || value.optString("color") != "#FFFFFF") {
                         value.put("color", "#FFFFFF")
                         changed++
                     }
-                    if (value.has("text_color") && value.optString("text_color") != "#FFFFFF") {
+                }
+                if (isTextControl) {
+                    if (!value.has("text_color") || value.optString("text_color") != "#FFFFFF") {
                         value.put("text_color", "#FFFFFF")
                         changed++
                     }
