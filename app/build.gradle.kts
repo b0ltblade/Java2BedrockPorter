@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 45
-        versionName = "0.2.45" // Correct UI text recoloring and grass-side overlay composite
+        versionCode = 46
+        versionName = "0.2.46" // Match button default text to hover/pressed and preserve grass-side tint-mask RGB
     }
     buildFeatures { compose = true }
     compileOptions {
