@@ -3847,7 +3847,7 @@ object PackConverter {
             val type = properties.firstOrNull { it.first == "type" }
                 ?.let { readUiString(source, it.second.first, it.second.last + 1) }
             val byNormalizedKey = properties.associateBy {
-                it.first.removePrefix("\\$").substringBefore("|")
+                it.first.removePrefix("\$").substringBefore("|")
             }
 
             if (type == "label" || type == "text") {
