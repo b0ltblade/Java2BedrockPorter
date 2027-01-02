@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
                                 PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources, fixMenuButtonText, bedrockUiTextGlobals, javaUiTextGlobals, addNetheriteArmor)
                             } }
                         }
-                        resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " wearable armor textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
+                        resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " armor/tool textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
                         details = result.warnings
                         status = "Conversion finished. Your .mcpack is ready to import into Minecraft."
                     } catch (e: Exception) {
