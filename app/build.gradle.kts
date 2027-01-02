@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "0.2.43" // Grass alpha-mask conversion and optional menu text fix
+        versionCode = 45
+        versionName = "0.2.45" // Correct UI text recoloring and grass-side overlay composite
     }
     buildFeatures { compose = true }
     compileOptions {
