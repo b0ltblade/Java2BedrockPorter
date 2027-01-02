@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 47
-        versionName = "0.2.47" // Use UI global text colors and composite grass-side overlay over base
+        versionCode = 48
+        versionName = "0.2.48" // Apply Java UI text variables and alpha-masked grass-side tint
     }
     buildFeatures { compose = true }
     compileOptions {
