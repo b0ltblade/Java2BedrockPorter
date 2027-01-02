@@ -3756,10 +3756,6 @@ object PackConverter {
     private fun recolorUiResourceText(source: String, whiteValue: String): Pair<String, Int> {
         val objects = findUiObjectRanges(source)
         val patches = mutableListOf<Triple<Int, Int, String>>()
-        val whiteKeys = mutableSetOf(
-            "text_color", "label_color", "\$text_color", "\$label_color",
-            "\$button_text_color"
-        )
         var count = 0
 
         for ((objectStart, objectEnd) in objects) {
@@ -3769,7 +3765,7 @@ object PackConverter {
 
             val keys = findUiDirectProperties(source, objectStart, objectEnd)
             for ((key, valueRange) in keys) {
-                val normalized = key.removePrefix("$")
+                val normalized = key.removePrefix("\\$")
                 val isNamedTextColor = normalized == "text_color" ||
                     normalized == "label_color" ||
                     normalized.endsWith("_text_color") ||
@@ -3799,21 +3795,6 @@ object PackConverter {
                 count++
             }
         }
-
-        // Also recolor global variables whose names explicitly identify them
-        // as text/label colors, including variables used by inherited templates.
-        val topLevelObjects = objects.filter { (start, end) ->
-            findUiDirectProperties(source, start, end).any { (key, _) ->
-                key.removePrefix("$").let {
-                    it == "text_color" || it == "label_color" ||
-                        it.endsWith("_text_color") || it.endsWith("_label_color")
-                }
-            }
-        }
-        // The property loop above already handles these keys at every object
-        // depth; this list is intentionally only a marker for readability.
-        @Suppress("UNUSED_VARIABLE")
-        val namedColorObjects = topLevelObjects
 
         if (patches.isEmpty()) return source to 0
         val updated = StringBuilder(source)
