@@ -3755,32 +3755,22 @@ object PackConverter {
      */
     private fun copyHoveredPressedButtonTextColors(source: String): Pair<String, Int> {
         val objects = findUiObjectRanges(source)
+        val arrays = findUiArrayRanges(source)
         val patches = mutableListOf<Triple<Int, Int, String>>()
         var changed = 0
 
-        for ((parentStart, parentEnd) in objects) {
-            val stateProperties = findUiDirectProperties(source, parentStart, parentEnd)
-            val defaults = stateProperties.filter {
-                it.first == "default" || it.first.startsWith("default@")
-            }
-            val hovers = stateProperties.filter {
-                it.first == "hover" || it.first.startsWith("hover@")
-            }
-            val presseds = stateProperties.filter {
-                it.first == "pressed" || it.first.startsWith("pressed@")
-            }
-            if (defaults.isEmpty() || (hovers.isEmpty() && presseds.isEmpty())) continue
+        fun copyStateColors(states: List<Triple<String, String, IntRange>>) {
+            val defaults = states.filter { it.first == "default" }
+            val hovers = states.filter { it.first == "hover" }
+            val presseds = states.filter { it.first == "pressed" }
+            if (defaults.isEmpty() || (hovers.isEmpty() && presseds.isEmpty())) return
 
-            for ((defaultName, defaultRange) in defaults) {
-                val suffix = defaultName.removePrefix("default")
-                val hoverState = hovers.firstOrNull { it.first.removePrefix("hover") == suffix }
-                    ?: hovers.singleOrNull()
-                val pressedState = presseds.firstOrNull { it.first.removePrefix("pressed") == suffix }
-                    ?: presseds.singleOrNull()
-
+            for ((_, suffix, defaultRange) in defaults) {
+                val hoverState = hovers.firstOrNull { it.second == suffix } ?: hovers.singleOrNull()
+                val pressedState = presseds.firstOrNull { it.second == suffix } ?: presseds.singleOrNull()
                 val defaultColors = findUiTextColorProperties(source, defaultRange)
-                val hoverColors = hoverState?.let { findUiTextColorProperties(source, it.second) }.orEmpty()
-                val pressedColors = pressedState?.let { findUiTextColorProperties(source, it.second) }.orEmpty()
+                val hoverColors = hoverState?.let { findUiTextColorProperties(source, it.third) }.orEmpty()
+                val pressedColors = pressedState?.let { findUiTextColorProperties(source, it.third) }.orEmpty()
 
                 for ((key, valueRange, occurrence) in defaultColors) {
                     val hoverValue = hoverColors.firstOrNull { it.first == key && it.third == occurrence }
@@ -3798,12 +3788,90 @@ object PackConverter {
             }
         }
 
+        // Some UI files place all state properties in one object.
+        for ((parentStart, parentEnd) in objects) {
+            val states = findUiDirectProperties(source, parentStart, parentEnd).mapNotNull { (key, range) ->
+                val state = when {
+                    key == "default" || key.startsWith("default@") -> "default"
+                    key == "hover" || key.startsWith("hover@") -> "hover"
+                    key == "pressed" || key.startsWith("pressed@") -> "pressed"
+                    else -> null
+                } ?: return@mapNotNull null
+                Triple(state, key.substringAfter("@", ""), range)
+            }
+            if (states.isNotEmpty()) copyStateColors(states)
+        }
+
+        // Bedrock's common layout is an array of sibling objects:
+        // { "default@...": {...} }, { "hover@...": {...} }, { "pressed@...": {...} }.
+        // Pair those siblings inside each controls array rather than assuming
+        // all three state keys live in one object.
+        for ((parentStart, parentEnd) in objects) {
+            val controlsRange = findUiDirectProperties(source, parentStart, parentEnd)
+                .firstOrNull { it.first == "controls" }?.second ?: continue
+            if (controlsRange.isEmpty()) continue
+            val arrayStart = controlsRange.first
+            val arrayEnd = controlsRange.last + 1
+            val isControlsArray = arrays.any { it.first == arrayStart && it.second == arrayEnd }
+            if (!isControlsArray) continue
+
+            val directChildren = objects.filter { (childStart, childEnd) ->
+                childStart > arrayStart && childEnd < arrayEnd &&
+                    objects.none { (outerStart, outerEnd) ->
+                        outerStart >= arrayStart && outerStart < childStart &&
+                            outerEnd > childEnd && outerEnd <= arrayEnd
+                    } &&
+                    arrays.none { (nestedStart, nestedEnd) ->
+                        nestedStart > arrayStart && nestedStart < childStart &&
+                            nestedEnd > childEnd && nestedEnd < arrayEnd
+                    }
+            }
+            val states = directChildren.flatMap { (childStart, childEnd) ->
+                findUiDirectProperties(source, childStart, childEnd).mapNotNull { (key, range) ->
+                    val state = when {
+                        key == "default" || key.startsWith("default@") -> "default"
+                        key == "hover" || key.startsWith("hover@") -> "hover"
+                        key == "pressed" || key.startsWith("pressed@") -> "pressed"
+                        else -> null
+                    } ?: return@mapNotNull null
+                    Triple(state, key.substringAfter("@", ""), range)
+                }
+            }
+            if (states.isNotEmpty()) copyStateColors(states)
+        }
+
         if (patches.isEmpty()) return source to 0
         val updated = StringBuilder(source)
-        for ((start, end, replacement) in patches.distinctBy { it.first to it.second }.sortedByDescending { it.first }) {
-            updated.replace(start, end, replacement)
+        for ((patchStart, patchEnd, replacement) in patches.distinctBy { it.first to it.second }.sortedByDescending { it.first }) {
+            updated.replace(patchStart, patchEnd, replacement)
         }
         return updated.toString() to changed
+    }
+
+    private fun findUiArrayRanges(source: String): List<Pair<Int, Int>> {
+        val stack = ArrayDeque<Int>()
+        val ranges = mutableListOf<Pair<Int, Int>>()
+        var i = 0
+        while (i < source.length) {
+            when {
+                source[i] == '"' -> i = skipUiString(source, i)
+                source.startsWith("//", i) -> {
+                    val next = source.indexOf('\\n', i + 2)
+                    i = if (next < 0) source.length else next + 1
+                }
+                source.startsWith("/*", i) -> {
+                    val next = source.indexOf("*/", i + 2)
+                    i = if (next < 0) source.length else next + 2
+                }
+                source[i] == '[' -> { stack.addLast(i); i++ }
+                source[i] == ']' -> {
+                    if (stack.isNotEmpty()) ranges += stack.removeLast() to (i + 1)
+                    i++
+                }
+                else -> i++
+            }
+        }
+        return ranges
     }
 
     /**
