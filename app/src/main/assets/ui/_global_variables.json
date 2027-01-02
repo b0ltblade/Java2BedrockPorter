@@ -4,5 +4,7 @@
   "$light_toggle_checked_default_text_color": [1.0, 1.0, 1.0],
   "$dark_button_default_text_color": [1.0, 1.0, 1.0],
   "$dark_toggle_default_text_color": [1.0, 1.0, 1.0],
-  "$dark_toggle_checked_default_text_color": [1.0, 1.0, 1.0]
+  "$dark_toggle_checked_default_text_color": [1.0, 1.0, 1.0],
+  "$tab_unchecked_text_color": [1.0, 1.0, 1.0],
+  "$tab_checked_text_color": [1.0, 1.0, 1.0]
 }
