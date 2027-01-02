@@ -257,6 +257,13 @@ object PackConverter {
      * Uses the Java grass-side overlay's alpha as Bedrock's alpha-masked tint
      * map while preserving the full source RGB image, including dirt pixels.
      */
+    /**
+     * Builds Bedrock's single grass-side texture from Java's base and overlay.
+     * RGB is a normal alpha composite (overlay over the original base), while
+     * the output alpha is deliberately the overlay alpha mask. Bedrock's
+     * terrain atlas overlay_color uses that alpha to tint only the grass pixels;
+     * transparent dirt pixels retain the base RGB and remain untinted.
+     */
     private fun applyGrassTextureCompatibility(
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
@@ -265,42 +272,57 @@ object PackConverter {
         val overlayPath = "textures/blocks/grass_side_overlay.png"
         val sideBytes = bedrock[sidePath] ?: return 0
         val overlayBytes = bedrock[overlayPath] ?: run {
-            warnings += "Grass side texture was found without grass_side_overlay.png; its original alpha channel was retained."
+            warnings += "Grass side texture was found without grass_side_overlay.png; its original texture was retained."
             return 0
         }
-        val side = BitmapFactory.decodeByteArray(sideBytes, 0, sideBytes.size)
+        val base = BitmapFactory.decodeByteArray(sideBytes, 0, sideBytes.size)
         val overlayOriginal = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
-        if (side == null || overlayOriginal == null) {
-            side?.recycle()
+        if (base == null || overlayOriginal == null) {
+            base?.recycle()
             overlayOriginal?.recycle()
             warnings += "Could not decode grass_side.png or grass_side_overlay.png; original grass textures were retained."
             return 0
         }
         var overlay = overlayOriginal
         try {
-            if (overlayOriginal.width != side.width || overlayOriginal.height != side.height) {
-                overlay = Bitmap.createScaledBitmap(overlayOriginal, side.width, side.height, false)
+            if (overlayOriginal.width != base.width || overlayOriginal.height != base.height) {
+                overlay = Bitmap.createScaledBitmap(overlayOriginal, base.width, base.height, false)
             }
-            val count = side.width * side.height
+            val count = base.width * base.height
             val basePixels = IntArray(count)
-            val maskPixels = IntArray(count)
-            side.getPixels(basePixels, 0, side.width, 0, 0, side.width, side.height)
-            overlay.getPixels(maskPixels, 0, side.width, 0, 0, side.width, side.height)
+            val overlayPixels = IntArray(count)
+            base.getPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
+            overlay.getPixels(overlayPixels, 0, base.width, 0, 0, base.width, base.height)
+
             for (i in 0 until count) {
-                val maskAlpha = (maskPixels[i] ushr 24) and 0xff
-                // Preserve source RGB even where alpha becomes zero: Bedrock's
-                // overlay_color needs the hidden dirt RGB beneath transparent pixels.
-                basePixels[i] = (basePixels[i] and 0x00ffffff) or (maskAlpha shl 24)
+                val b = basePixels[i]
+                val o = overlayPixels[i]
+                val oa = (o ushr 24) and 0xff
+                val inverse = 255 - oa
+                val br = (b ushr 16) and 0xff
+                val bg = (b ushr 8) and 0xff
+                val bb = b and 0xff
+                val or = (o ushr 16) and 0xff
+                val og = (o ushr 8) and 0xff
+                val ob = o and 0xff
+
+                // Composite the grayscale Java overlay over the original Java
+                // side texture, but retain overlay alpha as Bedrock's tint mask.
+                val r = (or * oa + br * inverse + 127) / 255
+                val g = (og * oa + bg * inverse + 127) / 255
+                val blue = (ob * oa + bb * inverse + 127) / 255
+                basePixels[i] = (oa shl 24) or (r shl 16) or (g shl 8) or blue
             }
-            val output = Bitmap.createBitmap(side.width, side.height, Bitmap.Config.ARGB_8888)
-            output.setPixels(basePixels, 0, side.width, 0, 0, side.width, side.height)
+
+            val output = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+            output.setPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
             bedrock[sidePath] = encodePng(output)
             output.recycle()
             return 1
         } finally {
             if (overlay !== overlayOriginal) overlay.recycle()
             overlayOriginal.recycle()
-            side.recycle()
+            base.recycle()
         }
     }
 
@@ -3688,105 +3710,245 @@ object PackConverter {
 
 
     /**
-     * Recolors only the shared menu-button label template, not button textures
-     * or ordinary labels. The Java layout has its own UIDX button templates;
-     * the Bedrock layout uses the vanilla common_buttons JSON template.
+     * Recolors actual text controls in the selected UI system. Bedrock JSON UI
+     * and the Java UIDX resource tree are processed separately. We patch source
+     * text in-place rather than serializing JSON so UIDX copyright comments and
+     * resource formatting are preserved.
      */
     private fun applyMenuButtonTextFix(
         bedrock: MutableMap<String, ByteArray>,
         inventoryLayout: String,
         warnings: MutableSet<String>
     ) {
-        if (inventoryLayout == "java") {
-            val path = "uidx/common_sections/ui_template_buttons.uidx"
-            val source = bedrock[path]?.toString(Charsets.UTF_8)
-            if (source == null) {
-                warnings += "Fix Menu Button Text was enabled, but the Java UI button template was not found."
-                return
+        val uiPaths = bedrock.keys.filter { path ->
+            if (inventoryLayout == "java") {
+                (path.startsWith("ui/") && path.endsWith(".json", true)) ||
+                    (path.startsWith("uidx/") && path.endsWith(".uidx", true))
+            } else {
+                path.startsWith("ui/") && path.endsWith(".json", true)
             }
-            var updated: String = source!!
-            val replacements = listOf(
-                "\"\$text_color\": \"\$main_menu_button_default_color" to "\"\$text_color\": \"#FFFFFF",
-                "\"\$text_color\": \"\$main_menu_button_hover_color" to "\"\$text_color\": \"#FFFFFF",
-                "\"\$text_color\": \"\$main_menu_button_preesed_color" to "\"\$text_color\": \"#FFFFFF",
-                "\"\$text_color\": \"\$main_menu_button_locked_color" to "\"\$text_color\": \"#FFFFFF"
-            )
-            var changed = 0
-            for ((old, new) in replacements) {
-                val count = updated.split(old).size - 1
-                if (count > 0) {
-                    updated = updated.replace(old, new)
-                    changed += count
+        }
+        var changedFiles = 0
+        var changedProperties = 0
+        for (path in uiPaths) {
+            val source = bedrock[path]?.toString(Charsets.UTF_8) ?: continue
+            val white = if (inventoryLayout == "java") "\"#FFFFFF\"" else "[1.0, 1.0, 1.0]"
+            val result = recolorUiResourceText(source, white)
+            if (result.second > 0) {
+                bedrock[path] = result.first.toByteArray(Charsets.UTF_8)
+                changedFiles++
+                changedProperties += result.second
+            }
+        }
+        if (changedFiles == 0) {
+            warnings += "Fix UI Text Color was enabled, but no text controls or text-color properties were found in the selected layout."
+        } else {
+            warnings += "Fix UI Text Color updated $changedProperties text-color properties across $changedFiles UI files."
+        }
+    }
+
+    /**
+     * JSONC/UIDX-aware text patcher. It identifies label/text controls by their
+     * own direct type property, updates their color and locked_color, and also
+     * updates explicitly named text_color/label_color properties and variables.
+     * Image and panel colors are intentionally left alone.
+     */
+    private fun recolorUiResourceText(source: String, whiteValue: String): Pair<String, Int> {
+        val objects = findUiObjectRanges(source)
+        val patches = mutableListOf<Triple<Int, Int, String>>()
+        val whiteKeys = mutableSetOf(
+            "text_color", "label_color", "\$text_color", "\$label_color",
+            "\$button_text_color"
+        )
+        var count = 0
+
+        for ((objectStart, objectEnd) in objects) {
+            val typeValue = findUiDirectProperty(source, objectStart, objectEnd, "type")
+                ?.let { readUiString(source, it.first, it.last + 1) }
+            val isTextControl = typeValue == "label" || typeValue == "text"
+
+            val keys = findUiDirectProperties(source, objectStart, objectEnd)
+            for ((key, valueRange) in keys) {
+                val normalized = key.removePrefix("$")
+                val isNamedTextColor = normalized == "text_color" ||
+                    normalized == "label_color" ||
+                    normalized.endsWith("_text_color") ||
+                    normalized.endsWith("_label_color")
+                val isControlColor = isTextControl && (key == "color" || key == "locked_color")
+                if (isNamedTextColor || isControlColor) {
+                    val start = valueRange.first
+                    val endExclusive = valueRange.last + 1
+                    val current = source.substring(start, endExclusive)
+                    if (current != whiteValue) {
+                        patches += Triple(start, endExclusive, whiteValue)
+                        count++
+                    }
                 }
             }
-            if (changed == 0) warnings += "Fix Menu Button Text was enabled, but no Java menu-button text color variables matched the bundled UIDX template."
-            else bedrock[path] = updated.toByteArray(Charsets.UTF_8)
-        } else {
-            val defsPath = "ui/_ui_defs.json"
-            val source = bedrock[defsPath]?.toString(Charsets.UTF_8)
-            if (source == null) {
-                warnings += "Fix Menu Button Text was enabled, but ui/_ui_defs.json was not found."
-                return
+
+            if (isTextControl && keys.none { it.first == "color" }) {
+                // A label without an explicit color inherits a theme variable;
+                // give it an explicit white value so inherited colors cannot win.
+                val insertion = objectStart + 1
+                val prefix = if (insertion < source.length && source[insertion] == '\n') {
+                    "\"color\": $whiteValue,\n"
+                } else {
+                    "\n\"color\": $whiteValue,"
+                }
+                patches += Triple(insertion, insertion, prefix)
+                count++
             }
-            val sourceText: String = source!!
-            val uiFile = "ui/menu_button_text_fix.json"
-            val pattern = Regex("(\\\"ui_defs\\\"\\s*:\\s*\\[)")
-            val match = pattern.find(sourceText)
-            if (match == null) {
-                warnings += "Fix Menu Button Text was enabled, but the UI definition index could not be updated."
-                return
-            }
-            val updatedDefs = if (sourceText.contains("\"$uiFile\"")) sourceText else {
-                sourceText.replaceRange(match.range.last + 1, match.range.last + 1, "\n    \"$uiFile\",")
-            }
-            val labelOverride = """{
-  "namespace": "common_buttons",
-  "new_ui_binding_button_label": {
-    "type": "label",
-    "layer": 2,
-    "text": "${'$'}button_text",
-    "color": "#FFFFFF",
-    "${'$'}font_type|default": "default",
-    "font_type": "${'$'}font_type",
-    "font_size": "${'$'}button_font_size",
-    "${'$'}button_font_scale_factor|default": 1.0,
-    "font_scale_factor": "${'$'}button_font_scale_factor",
-    "${'$'}button_font_size|default": "normal",
-    "${'$'}new_ui_label_offset|default": "${'$'}button_offset",
-    "offset": "${'$'}new_ui_label_offset",
-    "${'$'}anchor|default": "center",
-    "anchor_from": "${'$'}anchor",
-    "anchor_to": "${'$'}anchor",
-    "shadow": false,
-    "${'$'}button_text_size|default": [ "default", "default" ],
-    "size": "${'$'}button_text_size",
-    "${'$'}button_text_max_size|default": [ "100%", 10 ],
-    "max_size": "${'$'}button_text_max_size",
-    "${'$'}text_alignment|default": "center",
-    "text_alignment": "${'$'}text_alignment",
-    "${'$'}tts_section_header|default": "",
-    "tts_section_header": "${'$'}tts_section_header",
-    "${'$'}button_text_collection_details|default": "none",
-    "${'$'}button_text_collection_prefix|default": "",
-    "bindings": [
-      {
-        "binding_type": "${'$'}button_text_collection_details",
-        "binding_collection_name": "${'$'}button_text_grid_collection_name",
-        "binding_collection_prefix": "${'$'}button_text_collection_prefix"
-      },
-      {
-        "binding_type": "${'$'}button_text_binding_type",
-        "binding_condition": "${'$'}button_binding_condition",
-        "binding_collection_name": "${'$'}button_text_grid_collection_name",
-        "binding_name": "${'$'}button_text",
-        "binding_name_override": "${'$'}button_text"
-      }
-    ]
-  }
-}"""
-            bedrock[defsPath] = updatedDefs.toByteArray(Charsets.UTF_8)
-            bedrock[uiFile] = labelOverride.toByteArray(Charsets.UTF_8)
         }
+
+        // Also recolor global variables whose names explicitly identify them
+        // as text/label colors, including variables used by inherited templates.
+        val topLevelObjects = objects.filter { (start, end) ->
+            findUiDirectProperties(source, start, end).any { (key, _) ->
+                key.removePrefix("$").let {
+                    it == "text_color" || it == "label_color" ||
+                        it.endsWith("_text_color") || it.endsWith("_label_color")
+                }
+            }
+        }
+        // The property loop above already handles these keys at every object
+        // depth; this list is intentionally only a marker for readability.
+        @Suppress("UNUSED_VARIABLE")
+        val namedColorObjects = topLevelObjects
+
+        if (patches.isEmpty()) return source to 0
+        val updated = StringBuilder(source)
+        for ((start, end, replacement) in patches.sortedByDescending { it.first }) {
+            updated.replace(start, end, replacement)
+        }
+        return updated.toString() to count
+    }
+
+    private fun findUiObjectRanges(source: String): List<Pair<Int, Int>> {
+        val stack = ArrayDeque<Int>()
+        val ranges = mutableListOf<Pair<Int, Int>>()
+        var i = 0
+        while (i < source.length) {
+            when {
+                source[i] == '"' -> i = skipUiString(source, i)
+                source.startsWith("//", i) -> {
+                    val next = source.indexOf('\n', i + 2)
+                    i = if (next < 0) source.length else next + 1
+                }
+                source.startsWith("/*", i) -> {
+                    val next = source.indexOf("*/", i + 2)
+                    i = if (next < 0) source.length else next + 2
+                }
+                source[i] == '{' -> { stack.addLast(i); i++ }
+                source[i] == '}' -> {
+                    if (stack.isNotEmpty()) ranges += stack.removeLast() to (i + 1)
+                    i++
+                }
+                else -> i++
+            }
+        }
+        return ranges
+    }
+
+    private fun findUiDirectProperty(
+        source: String, objectStart: Int, objectEnd: Int, wanted: String
+    ): IntRange? = findUiDirectProperties(source, objectStart, objectEnd)
+        .firstOrNull { it.first == wanted }?.second
+
+    private fun findUiDirectProperties(
+        source: String, objectStart: Int, objectEnd: Int
+    ): List<Pair<String, IntRange>> {
+        val result = mutableListOf<Pair<String, IntRange>>()
+        var i = objectStart + 1
+        while (i < objectEnd - 1) {
+            i = skipUiTrivia(source, i)
+            if (i >= objectEnd - 1 || source[i] == '}') break
+            if (source[i] != '"') {
+                i++
+                continue
+            }
+            val keyEnd = skipUiString(source, i)
+            val key = readUiString(source, i, keyEnd)
+            var colon = skipUiTrivia(source, keyEnd)
+            if (colon >= objectEnd || source[colon] != ':') {
+                i = keyEnd
+                continue
+            }
+            val valueStart = skipUiTrivia(source, colon + 1)
+            val valueEnd = findUiValueEnd(source, valueStart, objectEnd)
+            if (valueEnd <= valueStart) break
+            result += key to (valueStart until valueEnd)
+            i = valueEnd
+            if (i < objectEnd && source[i] == ',') i++
+        }
+        return result
+    }
+
+    private fun skipUiTrivia(source: String, from: Int): Int {
+        var i = from
+        while (i < source.length) {
+            when {
+                source[i].isWhitespace() -> i++
+                source.startsWith("//", i) -> {
+                    val next = source.indexOf('\n', i + 2)
+                    i = if (next < 0) source.length else next + 1
+                }
+                source.startsWith("/*", i) -> {
+                    val next = source.indexOf("*/", i + 2)
+                    i = if (next < 0) source.length else next + 2
+                }
+                else -> return i
+            }
+        }
+        return i
+    }
+
+    private fun skipUiString(source: String, from: Int): Int {
+        var i = from + 1
+        while (i < source.length) {
+            if (source[i] == '\\') i += 2
+            else if (source[i++] == '"') break
+        }
+        return i.coerceAtMost(source.length)
+    }
+
+    private fun readUiString(source: String, from: Int, endExclusive: Int): String? {
+        if (from >= endExclusive || source[from] != '"') return null
+        return runCatching { JSONObject("{\"v\":" + source.substring(from, endExclusive) + "}").optString("v") }.getOrNull()
+    }
+
+    private fun findUiValueEnd(source: String, from: Int, limit: Int): Int {
+        if (from >= limit) return from
+        if (source[from] == '"') return skipUiString(source, from).coerceAtMost(limit)
+        if (source[from] == '{' || source[from] == '[') {
+            val opening = source[from]
+            val closing = if (opening == '{') '}' else ']'
+            var depth = 0
+            var i = from
+            while (i < limit) {
+                when {
+                    source[i] == '"' -> i = skipUiString(source, i)
+                    source.startsWith("//", i) -> {
+                        val next = source.indexOf('\n', i + 2)
+                        i = if (next < 0) limit else next + 1
+                    }
+                    source.startsWith("/*", i) -> {
+                        val next = source.indexOf("*/", i + 2)
+                        i = if (next < 0) limit else next + 2
+                    }
+                    source[i] == opening -> { depth++; i++ }
+                    source[i] == closing -> {
+                        depth--
+                        i++
+                        if (depth == 0) return i
+                    }
+                    else -> i++
+                }
+            }
+            return limit
+        }
+        var i = from
+        while (i < limit && source[i] != ',' && source[i] != '}' && source[i] != ']') i++
+        return i
     }
 
     private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>, removeContainer: Boolean) {
