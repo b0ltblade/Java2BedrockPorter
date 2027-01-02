@@ -27,6 +27,30 @@ jobs:
         with:
           gradle-version: '8.9'
 
+
+      - name: Inspect bundled UI text resources
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import zipfile, re
+          from pathlib import Path
+          assets = Path("app/src/main/assets")
+          for archive_name in ["Porting_resources.zip", "java layout resources.zip"]:
+              archive_path = assets / archive_name
+              print(f"\\n===== ARCHIVE: {archive_name} =====")
+              with zipfile.ZipFile(archive_path) as z:
+                  names = z.namelist()
+                  for name in names:
+                      if (name.startswith("ui/") or name.startswith("uidx/")) and name.lower().endswith((".json", ".uidx")):
+                          raw = z.read(name).decode("utf-8", "replace")
+                          hits = [(i + 1, line.strip()) for i, line in enumerate(raw.splitlines())
+                                  if re.search(r"text_color|label_color|hover|pressed|default|color", line, re.I)]
+                          if hits:
+                              print(f"\\n--- {name} ({len(hits)} matching lines) ---")
+                              for line_no, line in hits[:100]:
+                                  print(f"{line_no}: {line[:300]}")
+          PY
+
       - name: Build APK
         run: gradle --no-daemon :app:assembleDebug
 
