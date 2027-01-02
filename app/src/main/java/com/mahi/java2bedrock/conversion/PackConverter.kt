@@ -3742,7 +3742,7 @@ object PackConverter {
                 warnings += "Fix Menu Button Text was enabled, but the Java UI button template was not found."
                 return
             }
-            var updated = source
+            var updated: String = source!!
             val replacements = listOf(
                 "\"\$text_color\": \"\$main_menu_button_default_color" to "\"\$text_color\": \"#FFFFFF",
                 "\"\$text_color\": \"\$main_menu_button_hover_color" to "\"\$text_color\": \"#FFFFFF",
@@ -3766,15 +3766,16 @@ object PackConverter {
                 warnings += "Fix Menu Button Text was enabled, but ui/_ui_defs.json was not found."
                 return
             }
+            val sourceText: String = source!!
             val uiFile = "ui/menu_button_text_fix.json"
             val pattern = Regex("(\\\"ui_defs\\\"\\s*:\\s*\\[)")
-            val match = pattern.find(source)
+            val match = pattern.find(sourceText)
             if (match == null) {
                 warnings += "Fix Menu Button Text was enabled, but the UI definition index could not be updated."
                 return
             }
-            val updatedDefs = if (source.contains("\"$uiFile\"")) source else {
-                source.replaceRange(match.range.last + 1, match.range.last + 1, "\n    \"$uiFile\",")
+            val updatedDefs = if (sourceText.contains("\"$uiFile\"")) sourceText else {
+                sourceText.replaceRange(match.range.last + 1, match.range.last + 1, "\n    \"$uiFile\",")
             }
             val labelOverride = """{
   "namespace": "common_buttons",
