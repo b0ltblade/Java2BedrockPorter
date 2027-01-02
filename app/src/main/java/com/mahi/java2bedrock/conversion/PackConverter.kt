@@ -3768,9 +3768,9 @@ object PackConverter {
             for ((_, suffix, defaultRange) in defaults) {
                 val hoverState = hovers.firstOrNull { it.second == suffix } ?: hovers.singleOrNull()
                 val pressedState = presseds.firstOrNull { it.second == suffix } ?: presseds.singleOrNull()
-                val defaultColors = findUiTextColorProperties(source, defaultRange)
-                val hoverColors = hoverState?.let { findUiTextColorProperties(source, it.third) }.orEmpty()
-                val pressedColors = pressedState?.let { findUiTextColorProperties(source, it.third) }.orEmpty()
+                val defaultColors = findUiTextColorProperties(source, defaultRange, objects)
+                val hoverColors = hoverState?.let { findUiTextColorProperties(source, it.third, objects) }.orEmpty()
+                val pressedColors = pressedState?.let { findUiTextColorProperties(source, it.third, objects) }.orEmpty()
 
                 for ((key, valueRange, occurrence) in defaultColors) {
                     val hoverValue = hoverColors.firstOrNull { it.first == key && it.third == occurrence }
@@ -3880,12 +3880,13 @@ object PackConverter {
      */
     private fun findUiTextColorProperties(
         source: String,
-        stateRange: IntRange
+        stateRange: IntRange,
+        allObjects: List<Pair<Int, Int>>
     ): List<Triple<String, IntRange, Int>> {
         val stateEnd = stateRange.last + 1
         val occurrences = mutableMapOf<String, Int>()
         val result = mutableListOf<Triple<String, IntRange, Int>>()
-        val nestedObjects = findUiObjectRanges(source).filter {
+        val nestedObjects = allObjects.filter {
             it.first >= stateRange.first && it.second <= stateEnd
         }.sortedBy { it.first }
 
