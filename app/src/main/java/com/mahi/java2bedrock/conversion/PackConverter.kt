@@ -3729,7 +3729,6 @@ object PackConverter {
             }
         }
         var changedFiles = 0
-        var changedProperties = 0
         for (path in uiPaths) {
             val source = bedrock[path]?.toString(Charsets.UTF_8) ?: continue
             val white = if (path.endsWith(".uidx", true)) "\"#FFFFFF\"" else "[1.0, 1.0, 1.0]"
@@ -3737,13 +3736,10 @@ object PackConverter {
             if (result.second > 0) {
                 bedrock[path] = result.first.toByteArray(Charsets.UTF_8)
                 changedFiles++
-                changedProperties += result.second
             }
         }
         if (changedFiles == 0) {
             warnings += "Fix UI Text Color was enabled, but no text controls or text-color properties were found in the selected layout."
-        } else {
-            warnings += "Fix UI Text Color updated $changedProperties text-color properties across $changedFiles UI files."
         }
     }
 
