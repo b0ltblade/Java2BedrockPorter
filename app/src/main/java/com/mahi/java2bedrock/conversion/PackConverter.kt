@@ -281,87 +281,18 @@ object PackConverter {
      * neighbour scaling. This replaces the previous direct grass_side-to-TGA
      * shortcut. Modern and legacy names are normalized before this stage.
      */
-    private fun applyGrassTextureCompatibility(bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>): Int {
-        val dirtBytes = bedrock["textures/blocks/dirt.png"]
-        val overlayBytes = bedrock["textures/blocks/grass_side_overlay.png"]
-        if (dirtBytes == null || overlayBytes == null) {
-            warnings += "Grass-side conversion requires source dirt.png and grass_side_overlay.png; original grass textures were retained."
-            return 0
-        }
-        val dirt = BitmapFactory.decodeByteArray(dirtBytes, 0, dirtBytes.size)
-        val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
-        if (dirt == null || overlay == null) {
-            dirt?.recycle()
-            overlay?.recycle()
-            warnings += "The source dirt or grass-side overlay could not be decoded; original grass textures were retained."
-            return 0
-        }
-        try {
-            fun compose(base: Bitmap): Bitmap {
-                val scaled = if (overlay.width != base.width || overlay.height != base.height)
-                    Bitmap.createScaledBitmap(overlay, base.width, base.height, false) else overlay
-                val result = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-                val canvas = android.graphics.Canvas(result)
-                val basePaint = android.graphics.Paint().apply {
-                    alpha = 51
-                    isFilterBitmap = false
-                    isAntiAlias = false
-                    isDither = false
-                }
-                val overlayPaint = android.graphics.Paint().apply {
-                    alpha = 255
-                    isFilterBitmap = false
-                    isAntiAlias = false
-                    isDither = false
-                }
-                canvas.drawBitmap(base, 0f, 0f, basePaint)
-                canvas.drawBitmap(scaled, 0f, 0f, overlayPaint)
-                if (scaled !== overlay) scaled.recycle()
-                return result
-            }
-            fun toTga(image: Bitmap): ByteArray {
-                val width = image.width
-                val height = image.height
-                require(width in 1..65535 && height in 1..65535) { "Grass texture dimensions exceed TGA limits." }
-                val pixels = IntArray(width * height)
-                image.getPixels(pixels, 0, width, 0, 0, width, height)
-                val bytes = ByteArray(18 + width * height * 4)
-                bytes[2] = 2
-                bytes[12] = (width and 255).toByte()
-                bytes[13] = (width ushr 8).toByte()
-                bytes[14] = (height and 255).toByte()
-                bytes[15] = (height ushr 8).toByte()
-                bytes[16] = 32
-                bytes[17] = 0x28
-                var offset = 18
-                for (pixel in pixels) {
-                    bytes[offset++] = (pixel and 255).toByte()
-                    bytes[offset++] = ((pixel ushr 8) and 255).toByte()
-                    bytes[offset++] = ((pixel ushr 16) and 255).toByte()
-                    bytes[offset++] = ((pixel ushr 24) and 255).toByte()
-                }
-                return bytes
-            }
-            val output = compose(dirt)
-            bedrock["textures/blocks/grass_side.tga"] = toTga(output)
-            bedrock.remove("textures/blocks/grass_side.png")
-            output.recycle()
-            val snowBytes = bedrock["textures/blocks/grass_side_snowed.png"]
-            if (snowBytes != null) {
-                val snow = BitmapFactory.decodeByteArray(snowBytes, 0, snowBytes.size)
-                if (snow != null) {
-                    val snowOutput = compose(snow)
-                    bedrock["textures/blocks/grass_side_snow.tga"] = toTga(snowOutput)
-                    bedrock.remove("textures/blocks/grass_side_snowed.png")
-                    snowOutput.recycle()
-                    snow.recycle()
-                }
-            }
-            return 1
-        } finally {
-            dirt.recycle()
-            overlay.recycle()
-        }
+    /**
+     * Preserve Java grass textures as separate Bedrock assets.
+     * The supplied reference output copies grass_side, grass_side_overlay,
+     * grass_side_snowed and grass_top unchanged; it does not composite dirt
+     * and overlay into a TGA. Modern grass_block_* names are normalized earlier.
+     */
+    private fun applyGrassTextureCompatibility(
+        bedrock: MutableMap<String, ByteArray>,
+        warnings: MutableSet<String>
+    ): Int {
+        // Keep independently copied source PNGs and alpha channels intact.
+        return 0
     }
 
     private data class JavaAnimationFrame(val index: Int, val duration: Int)
@@ -2412,18 +2343,55 @@ object PackConverter {
             "netherite_layer_2.png" to "netherite_2.png",
             "turtle_layer_1.png" to "turtle_1.png",
             "turtle_layer_2.png" to "turtle_2.png",
-            // Bedrock keeps the leather base and tint-mask overlay as separate
-            // wearable armor textures. Do not bake these together.
+            // Bake the original Java overlay over the converted base below.
             "leather_layer_1.png" to "leather_1.png",
-            "leather_layer_1_overlay.png" to "leather_1_overlay.png",
-            "leather_layer_2.png" to "leather_2.png",
-            "leather_layer_2_overlay.png" to "leather_2_overlay.png"
+            "leather_layer_2.png" to "leather_2.png"
         )
         var copied = 0
         for ((sourceName, targetName) in mappings) {
             val bytes = files[armorPrefix + sourceName] ?: continue
             if (bedrock.putIfAbsent("textures/models/armor/$targetName", bytes) == null) copied++
             else warnings += "Armor texture collision at $targetName; the first file was kept."
+        }
+
+        // Worn leather armor: composite the untouched Java overlay on top of
+        // the base texture, then keep the combined image at leather_1/2.png.
+        // The overlay file itself is not recolored, whitened or alpha-modified.
+        for (layer in 1..2) {
+            val baseKey = "textures/models/armor/leather_$layer.png"
+            val overlaySource = files[armorPrefix + "leather_layer_" + layer + "_overlay.png"] ?: continue
+            val baseBytes = bedrock[baseKey] ?: continue
+            val base = BitmapFactory.decodeByteArray(baseBytes, 0, baseBytes.size)
+            val overlay = BitmapFactory.decodeByteArray(overlaySource, 0, overlaySource.size)
+            if (base == null || overlay == null) {
+                base?.recycle()
+                overlay?.recycle()
+                warnings += "Leather armor layer $layer could not be decoded; its base texture was retained."
+                continue
+            }
+            try {
+                if (base.width != overlay.width || base.height != overlay.height) {
+                    warnings += "Leather armor layer $layer base/overlay dimensions did not match; the base texture was retained."
+                    continue
+                }
+                val combined = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(combined)
+                canvas.drawBitmap(base, 0f, 0f, android.graphics.Paint().apply {
+                    isFilterBitmap = false
+                    isAntiAlias = false
+                    isDither = false
+                })
+                canvas.drawBitmap(overlay, 0f, 0f, android.graphics.Paint().apply {
+                    isFilterBitmap = false
+                    isAntiAlias = false
+                    isDither = false
+                })
+                bedrock[baseKey] = encodePng(combined)
+                combined.recycle()
+            } finally {
+                base.recycle()
+                overlay.recycle()
+            }
         }
 
         // Leather inventory icons use a different Bedrock representation from
