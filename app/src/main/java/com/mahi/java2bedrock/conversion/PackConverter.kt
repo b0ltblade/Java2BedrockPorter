@@ -3856,7 +3856,7 @@ object PackConverter {
             when {
                 source[i] == '"' -> i = skipUiString(source, i)
                 source.startsWith("//", i) -> {
-                    val next = source.indexOf('\\n', i + 2)
+                    val next = source.indexOf('\n', i + 2)
                     i = if (next < 0) source.length else next + 1
                 }
                 source.startsWith("/*", i) -> {
