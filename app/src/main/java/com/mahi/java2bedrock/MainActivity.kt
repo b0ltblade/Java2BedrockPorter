@@ -110,7 +110,8 @@ class MainActivity : ComponentActivity() {
                                 val portingUi = assets.open("Porting_resources.zip").use { it.readBytes() }
                                 val javaLayoutResources = assets.open("java layout resources.zip").use { it.readBytes() }
                                 val bedrockUiTextGlobals = assets.open("ui/_global_variables.json").use { it.readBytes() }
-                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources, fixMenuButtonText, bedrockUiTextGlobals)
+                                val javaUiTextGlobals = assets.open("ui/java_text_globals.json").use { it.readBytes() }
+                                PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources, fixMenuButtonText, bedrockUiTextGlobals, javaUiTextGlobals)
                             } }
                         }
                         resultSummary = result.convertedTextures.toString() + " textures · " + result.convertedFonts + " font images · " + result.convertedSkyFaces + " sky faces · " + result.convertedArmorTextures + " wearable armor textures · " + result.convertedUiAtlases + " GUI atlases · " + result.convertedUiAssets + " UI assets · " + result.convertedSounds + " sounds · " + result.convertedLanguages + " language files · " + result.convertedMiscAssets + " misc assets · Java format " + result.sourceVersion
