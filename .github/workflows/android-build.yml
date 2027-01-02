@@ -51,6 +51,42 @@ jobs:
                                   print(f"{line_no}: {line[:300]}")
           PY
 
+
+      - name: Dump exact UI color templates
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          targets = {
+            "Porting_resources.zip": ["ui/container_screens.json"],
+            "java layout resources.zip": [
+              "ui/_global_variables.json",
+              "uidx/common_sections/ui_template_buttons.uidx",
+              "uidx/common_sections/ui_common.uidx",
+              "uidx/java_gui_sections/widgets/widgets.uidx",
+              "uidx/java_gui_sections/widgets/main_button_100.uidx",
+              "uidx/java_gui_sections/widgets/main_button_120.uidx",
+              "uidx/java_gui_sections/widgets/main_button_130.uidx",
+              "uidx/java_gui_sections/widgets/main_button_150.uidx",
+              "uidx/java_gui_sections/widgets/main_button_200.uidx",
+              "uidx/java_gui_sections/widgets/main_button_220.uidx",
+              "uidx/java_gui_sections/widgets/main_button_240.uidx",
+              "uidx/java_gui_sections/widgets/main_button_310.uidx"
+            ]
+          }
+          for archive_name, paths in targets.items():
+              print(f"\\n===== {archive_name} =====")
+              with zipfile.ZipFile(Path("app/src/main/assets") / archive_name) as z:
+                  for path in paths:
+                      if path not in z.namelist():
+                          print(f"--- MISSING: {path} ---")
+                          continue
+                      print(f"\\n--- {path} ---")
+                      content = z.read(path).decode("utf-8", "replace")
+                      print(content[:30000])
+          PY
+
       - name: Build APK
         run: gradle --no-daemon :app:assembleDebug
 
