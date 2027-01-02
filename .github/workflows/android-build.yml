@@ -87,6 +87,24 @@ jobs:
                       print(content[:30000])
           PY
 
+
+      - name: Inspect Bedrock custom button text variables
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          with zipfile.ZipFile(Path("app/src/main/assets/Porting_resources.zip")) as z:
+              for path in ["ui/_ui_defs.json", "ui/container_screens.json"]:
+                  print(f"\\n--- {path} ---")
+                  lines = z.read(path).decode("utf-8", "replace").splitlines()
+                  if path.endswith("container_screens.json"):
+                      for n in range(4355, 4430):
+                          if n <= len(lines): print(f"{n}: {lines[n-1]}")
+                  else:
+                      print("\\n".join(lines))
+          PY
+
       - name: Build APK
         run: gradle --no-daemon :app:assembleDebug
 
