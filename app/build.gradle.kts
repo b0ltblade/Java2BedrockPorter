@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
-        versionName = "0.2.48" // Apply Java UI text variables and alpha-masked grass-side tint
+        versionCode = 49
+        versionName = "0.2.49" // Add ZIP-only Java source selection and optional Netherite recoloring
     }
     buildFeatures { compose = true }
     compileOptions {
