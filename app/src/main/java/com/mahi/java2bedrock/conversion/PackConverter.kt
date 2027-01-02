@@ -315,6 +315,11 @@ object PackConverter {
             }
 
             val output = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+            // Alpha zero is Bedrock's grass-side tint mask, not ordinary
+            // transparency. Preserve the dirt RGB beneath that mask. Android
+            // bitmaps are premultiplied by default, which would erase RGB under
+            // alpha zero, so disable premultiplication before writing pixels.
+            output.setPremultiplied(false)
             output.setPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
             bedrock[sidePath] = encodePng(output)
             output.recycle()
@@ -3731,16 +3736,110 @@ object PackConverter {
         var changedFiles = 0
         for (path in uiPaths) {
             val source = bedrock[path]?.toString(Charsets.UTF_8) ?: continue
-            val white = if (path.endsWith(".uidx", true)) "\"#FFFFFF\"" else "[1.0, 1.0, 1.0]"
-            val result = recolorUiResourceText(source, white)
+            val result = copyHoveredPressedButtonTextColors(source)
             if (result.second > 0) {
                 bedrock[path] = result.first.toByteArray(Charsets.UTF_8)
                 changedFiles++
             }
         }
         if (changedFiles == 0) {
-            warnings += "Fix UI Text Color was enabled, but no text controls or text-color properties were found in the selected layout."
+            warnings += "Fix UI Text Color was enabled, but no matching default/hover/pressed button text-color states were found in the selected layout."
         }
+    }
+
+    /**
+     * Bedrock buttons render separate controls for default, hover and pressed
+     * states. Copy the hover text-color values (or pressed values when no hover
+     * equivalent exists) into the matching default-state controls. This keeps
+     * the button's own chosen highlight color instead of forcing a new color.
+     */
+    private fun copyHoveredPressedButtonTextColors(source: String): Pair<String, Int> {
+        val objects = findUiObjectRanges(source)
+        val patches = mutableListOf<Triple<Int, Int, String>>()
+        var changed = 0
+
+        for ((parentStart, parentEnd) in objects) {
+            val stateProperties = findUiDirectProperties(source, parentStart, parentEnd)
+            val defaults = stateProperties.filter {
+                it.first == "default" || it.first.startsWith("default@")
+            }
+            val hovers = stateProperties.filter {
+                it.first == "hover" || it.first.startsWith("hover@")
+            }
+            val presseds = stateProperties.filter {
+                it.first == "pressed" || it.first.startsWith("pressed@")
+            }
+            if (defaults.isEmpty() || (hovers.isEmpty() && presseds.isEmpty())) continue
+
+            for ((defaultName, defaultRange) in defaults) {
+                val suffix = defaultName.removePrefix("default")
+                val hoverState = hovers.firstOrNull { it.first.removePrefix("hover") == suffix }
+                    ?: hovers.singleOrNull()
+                val pressedState = presseds.firstOrNull { it.first.removePrefix("pressed") == suffix }
+                    ?: presseds.singleOrNull()
+
+                val defaultColors = findUiTextColorProperties(source, defaultRange)
+                val hoverColors = hoverState?.let { findUiTextColorProperties(source, it.second) }.orEmpty()
+                val pressedColors = pressedState?.let { findUiTextColorProperties(source, it.second) }.orEmpty()
+
+                for ((key, valueRange, occurrence) in defaultColors) {
+                    val hoverValue = hoverColors.firstOrNull { it.first == key && it.third == occurrence }
+                        ?: hoverColors.firstOrNull { it.first == key }
+                    val pressedValue = pressedColors.firstOrNull { it.first == key && it.third == occurrence }
+                        ?: pressedColors.firstOrNull { it.first == key }
+                    val stateValue = hoverValue ?: pressedValue ?: continue
+                    val replacement = source.substring(stateValue.second.first, stateValue.second.last + 1)
+                    val current = source.substring(valueRange.first, valueRange.last + 1)
+                    if (current != replacement) {
+                        patches += Triple(valueRange.first, valueRange.last + 1, replacement)
+                        changed++
+                    }
+                }
+            }
+        }
+
+        if (patches.isEmpty()) return source to 0
+        val updated = StringBuilder(source)
+        for ((start, end, replacement) in patches.distinctBy { it.first to it.second }.sortedByDescending { it.first }) {
+            updated.replace(start, end, replacement)
+        }
+        return updated.toString() to changed
+    }
+
+    /**
+     * Finds only actual label colors and named text/label color variables inside
+     * one button-state subtree. Image and panel tint properties are not touched.
+     */
+    private fun findUiTextColorProperties(
+        source: String,
+        stateRange: IntRange
+    ): List<Triple<String, IntRange, Int>> {
+        val stateEnd = stateRange.last + 1
+        val occurrences = mutableMapOf<String, Int>()
+        val result = mutableListOf<Triple<String, IntRange, Int>>()
+        val nestedObjects = findUiObjectRanges(source).filter {
+            it.first >= stateRange.first && it.second <= stateEnd
+        }.sortedBy { it.first }
+
+        for ((objectStart, objectEnd) in nestedObjects) {
+            val properties = findUiDirectProperties(source, objectStart, objectEnd)
+            val type = properties.firstOrNull { it.first == "type" }
+                ?.let { readUiString(source, it.second.first, it.second.last + 1) }
+            for ((key, valueRange) in properties) {
+                val normalized = key.removePrefix("\\$").substringBefore("|")
+                val namedTextColor = normalized == "text_color" ||
+                    normalized == "label_color" ||
+                    normalized.endsWith("_text_color") ||
+                    normalized.endsWith("_label_color")
+                val labelColor = (type == "label" || type == "text") &&
+                    (normalized == "color" || normalized == "locked_color")
+                if (!namedTextColor && !labelColor) continue
+                val occurrence = occurrences[normalized] ?: 0
+                occurrences[normalized] = occurrence + 1
+                result += Triple(normalized, valueRange, occurrence)
+            }
+        }
+        return result
     }
 
     /**
