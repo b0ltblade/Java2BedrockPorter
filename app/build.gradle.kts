@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 42
-        versionName = "0.2.41" // Leather armor item and wearable overlays
+        versionName = "0.2.42" // Leather model overlay compositing and reference grass handling
     }
     buildFeatures { compose = true }
     compileOptions {
