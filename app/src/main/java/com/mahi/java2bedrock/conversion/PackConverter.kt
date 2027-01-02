@@ -3840,6 +3840,47 @@ object PackConverter {
             if (states.isNotEmpty()) copyStateColors(states)
         }
 
+        // Also handle controls that expose hover_color/pressed_color directly,
+        // and shared UI variables named *_default_text_color.
+        for ((objectStart, objectEnd) in objects) {
+            val properties = findUiDirectProperties(source, objectStart, objectEnd)
+            val type = properties.firstOrNull { it.first == "type" }
+                ?.let { readUiString(source, it.second.first, it.second.last + 1) }
+            val byNormalizedKey = properties.associateBy {
+                it.first.removePrefix("\\$").substringBefore("|")
+            }
+
+            if (type == "label" || type == "text") {
+                val normalColor = byNormalizedKey["color"]?.second
+                val hoverColor = byNormalizedKey["hover_color"]?.second
+                val pressedColor = byNormalizedKey["pressed_color"]?.second
+                val stateColor = hoverColor ?: pressedColor
+                if (normalColor != null && stateColor != null) {
+                    val replacement = source.substring(stateColor.first, stateColor.last + 1)
+                    val current = source.substring(normalColor.first, normalColor.last + 1)
+                    if (current != replacement) {
+                        patches += Triple(normalColor.first, normalColor.last + 1, replacement)
+                        changed++
+                    }
+                }
+            }
+
+            for ((normalized, defaultProperty) in byNormalizedKey) {
+                if (!normalized.endsWith("_default_text_color") && normalized != "default_text_color") continue
+                val prefix = normalized.removeSuffix("default_text_color")
+                val hoverProperty = byNormalizedKey[prefix + "hover_text_color"]
+                val pressedProperty = byNormalizedKey[prefix + "pressed_text_color"]
+                val stateProperty = hoverProperty ?: pressedProperty ?: continue
+                val range = defaultProperty.second
+                val replacement = source.substring(stateProperty.second.first, stateProperty.second.last + 1)
+                val current = source.substring(range.first, range.last + 1)
+                if (current != replacement) {
+                    patches += Triple(range.first, range.last + 1, replacement)
+                    changed++
+                }
+            }
+        }
+
         if (patches.isEmpty()) return source to 0
         val updated = StringBuilder(source)
         for ((patchStart, patchEnd, replacement) in patches.distinctBy { it.first to it.second }.sortedByDescending { it.first }) {
