@@ -3744,10 +3744,10 @@ object PackConverter {
             }
             var updated = source
             val replacements = listOf(
-                "\$text_color\": \"\$main_menu_button_default_color" to "\$text_color\": \"#FFFFFF",
-                "\$text_color\": \"\$main_menu_button_hover_color" to "\$text_color\": \"#FFFFFF",
-                "\$text_color\": \"\$main_menu_button_preesed_color" to "\$text_color\": \"#FFFFFF",
-                "\$text_color\": \"\$main_menu_button_locked_color" to "\$text_color\": \"#FFFFFF"
+                "\"\$text_color\": \"\$main_menu_button_default_color" to "\"\$text_color\": \"#FFFFFF",
+                "\"\$text_color\": \"\$main_menu_button_hover_color" to "\"\$text_color\": \"#FFFFFF",
+                "\"\$text_color\": \"\$main_menu_button_preesed_color" to "\"\$text_color\": \"#FFFFFF",
+                "\"\$text_color\": \"\$main_menu_button_locked_color" to "\"\$text_color\": \"#FFFFFF"
             )
             var changed = 0
             for ((old, new) in replacements) {
@@ -3773,15 +3773,15 @@ object PackConverter {
                 warnings += "Fix Menu Button Text was enabled, but the UI definition index could not be updated."
                 return
             }
-            val updatedDefs = if (source.contains("\\\"$uiFile\\\"")) source else {
-                source.replaceRange(match.range.last + 1, match.range.last + 1, "\\n    \\\"$uiFile\\\",")
+            val updatedDefs = if (source.contains("\"$uiFile\"")) source else {
+                source.replaceRange(match.range.last + 1, match.range.last + 1, "\n    \"$uiFile\",")
             }
             val labelOverride = """{
   "namespace": "common_buttons",
   "new_ui_binding_button_label": {
     "type": "label",
     "layer": 2,
-    "text": "\$button_text",
+    "text": "${'button_text",
     "color": "#FFFFFF",
     "\$font_type|default": "default",
     "font_type": "\$font_type",
@@ -3817,6 +3817,699 @@ object PackConverter {
         "binding_collection_name": "\$button_text_grid_collection_name",
         "binding_name": "\$button_text",
         "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text",
+    "color": "#FFFFFF",
+    "${'font_type|default": "default",
+    "font_type": "\$font_type",
+    "font_size": "\$button_font_size",
+    "\$button_font_scale_factor|default": 1.0,
+    "font_scale_factor": "\$button_font_scale_factor",
+    "\$button_font_size|default": "normal",
+    "\$new_ui_label_offset|default": "\$button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}font_type|default": "default",
+    "font_type": "${'font_type",
+    "font_size": "\$button_font_size",
+    "\$button_font_scale_factor|default": 1.0,
+    "font_scale_factor": "\$button_font_scale_factor",
+    "\$button_font_size|default": "normal",
+    "\$new_ui_label_offset|default": "\$button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}font_type",
+    "font_size": "${'button_font_size",
+    "\$button_font_scale_factor|default": 1.0,
+    "font_scale_factor": "\$button_font_scale_factor",
+    "\$button_font_size|default": "normal",
+    "\$new_ui_label_offset|default": "\$button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_font_size",
+    "${'button_font_scale_factor|default": 1.0,
+    "font_scale_factor": "\$button_font_scale_factor",
+    "\$button_font_size|default": "normal",
+    "\$new_ui_label_offset|default": "\$button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_font_scale_factor|default": 1.0,
+    "font_scale_factor": "${'button_font_scale_factor",
+    "\$button_font_size|default": "normal",
+    "\$new_ui_label_offset|default": "\$button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_font_scale_factor",
+    "${'button_font_size|default": "normal",
+    "\$new_ui_label_offset|default": "\$button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_font_size|default": "normal",
+    "${'new_ui_label_offset|default": "\$button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}new_ui_label_offset|default": "${'button_offset",
+    "offset": "\$new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_offset",
+    "offset": "${'new_ui_label_offset",
+    "\$anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}new_ui_label_offset",
+    "${'anchor|default": "center",
+    "anchor_from": "\$anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}anchor|default": "center",
+    "anchor_from": "${'anchor",
+    "anchor_to": "\$anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}anchor",
+    "anchor_to": "${'anchor",
+    "shadow": false,
+    "\$button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}anchor",
+    "shadow": false,
+    "${'button_text_size|default": [ "default", "default" ],
+    "size": "\$button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_size|default": [ "default", "default" ],
+    "size": "${'button_text_size",
+    "\$button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_size",
+    "${'button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "\$button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_max_size|default": [ "100%", 10 ],
+    "max_size": "${'button_text_max_size",
+    "\$text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_max_size",
+    "${'text_alignment|default": "center",
+    "text_alignment": "\$text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}text_alignment|default": "center",
+    "text_alignment": "${'text_alignment",
+    "\$tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}text_alignment",
+    "${'tts_section_header|default": "",
+    "tts_section_header": "\$tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}tts_section_header|default": "",
+    "tts_section_header": "${'tts_section_header",
+    "\$button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}tts_section_header",
+    "${'button_text_collection_details|default": "none",
+    "\$button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_collection_details|default": "none",
+    "${'button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "\$button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_collection_prefix|default": "",
+    "bindings": [
+      {
+        "binding_type": "${'button_text_collection_details",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_collection_details",
+        "binding_collection_name": "${'button_text_grid_collection_name",
+        "binding_collection_prefix": "\$button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_grid_collection_name",
+        "binding_collection_prefix": "${'button_text_collection_prefix"
+      },
+      {
+        "binding_type": "\$button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_collection_prefix"
+      },
+      {
+        "binding_type": "${'button_text_binding_type",
+        "binding_condition": "\$button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_binding_type",
+        "binding_condition": "${'button_binding_condition",
+        "binding_collection_name": "\$button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_binding_condition",
+        "binding_collection_name": "${'button_text_grid_collection_name",
+        "binding_name": "\$button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text_grid_collection_name",
+        "binding_name": "${'button_text",
+        "binding_name_override": "\$button_text"
+      }
+    ]
+  }
+}}button_text",
+        "binding_name_override": "${'button_text"
+      }
+    ]
+  }
+}}button_text"
       }
     ]
   }
