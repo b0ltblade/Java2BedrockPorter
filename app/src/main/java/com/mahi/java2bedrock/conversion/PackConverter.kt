@@ -2398,7 +2398,7 @@ object PackConverter {
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
     ): Int {
-        val prefix = "${root}assets/minecraft/textures/models/armor/"
+        val armorPrefix = "${root}assets/minecraft/textures/models/armor/"
         val mappings = mapOf(
             "chainmail_layer_1.png" to "chain_1.png",
             "chainmail_layer_2.png" to "chain_2.png",
@@ -2411,55 +2411,74 @@ object PackConverter {
             "netherite_layer_1.png" to "netherite_1.png",
             "netherite_layer_2.png" to "netherite_2.png",
             "turtle_layer_1.png" to "turtle_1.png",
-            "turtle_layer_2.png" to "turtle_2.png"
+            "turtle_layer_2.png" to "turtle_2.png",
+            // Bedrock keeps the leather base and tint-mask overlay as separate
+            // wearable armor textures. Do not bake these together.
+            "leather_layer_1.png" to "leather_1.png",
+            "leather_layer_1_overlay.png" to "leather_1_overlay.png",
+            "leather_layer_2.png" to "leather_2.png",
+            "leather_layer_2_overlay.png" to "leather_2_overlay.png"
         )
         var copied = 0
         for ((sourceName, targetName) in mappings) {
-            val bytes = files[prefix + sourceName] ?: continue
+            val bytes = files[armorPrefix + sourceName] ?: continue
             if (bedrock.putIfAbsent("textures/models/armor/$targetName", bytes) == null) copied++
             else warnings += "Armor texture collision at $targetName; the first file was kept."
         }
 
-        val leatherBase = files[prefix + "leather_layer_1.png"]
-        val leatherOverlay = files[prefix + "leather_layer_1_overlay.png"]
-        val leatherLegs = files[prefix + "leather_layer_2.png"]
-        if (leatherBase != null || leatherOverlay != null || leatherLegs != null) {
-            if (leatherBase != null && leatherOverlay != null) {
-                val base = BitmapFactory.decodeByteArray(leatherBase, 0, leatherBase.size)
-                val overlay = BitmapFactory.decodeByteArray(leatherOverlay, 0, leatherOverlay.size)
-                if (base != null && overlay != null && base.width == overlay.width && base.height == overlay.height) {
-                    val merged = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-                    val basePixels = IntArray(base.width * base.height)
-                    val overlayPixels = IntArray(overlay.width * overlay.height)
-                    base.getPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
-                    overlay.getPixels(overlayPixels, 0, overlay.width, 0, 0, overlay.width, overlay.height)
-                    // Bedrock's leather overlay uses alpha=1 as its tint mask, not opaque alpha=255.
-                    for (i in basePixels.indices) {
-                        val overlayPixel = overlayPixels[i]
-                        if ((overlayPixel ushr 24) != 0) {
-                            basePixels[i] = (1 shl 24) or (overlayPixel and 0x00ffffff)
-                        }
-                    }
-                    merged.setPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
-                    val tga = encodeTga32(merged)
-                    if (bedrock.putIfAbsent("textures/models/armor/leather_1.tga", tga) == null) copied++
-                    merged.recycle()
-                } else warnings += "Leather armor base/overlay dimensions did not match; leather_1.tga was not generated."
+        // Leather inventory icons use a different Bedrock representation from
+        // worn armor: merge the Java base icon with its overlay into a TGA.
+        // Overlay pixels are retained as RGB with alpha=3, matching the
+        // reference porter's tint-mask output; base pixels remain unchanged.
+        val itemPrefix = "${root}assets/minecraft/textures/items/"
+        for (part in listOf("helmet", "chestplate", "leggings", "boots")) {
+            val baseName = "leather_${part}.png"
+            val overlayName = "leather_${part}_overlay.png"
+            val baseBytes = files[itemPrefix + baseName]
+            val overlayBytes = files[itemPrefix + overlayName]
+            if (baseBytes == null || overlayBytes == null) continue
+
+            val base = BitmapFactory.decodeByteArray(baseBytes, 0, baseBytes.size)
+            val overlay = BitmapFactory.decodeByteArray(overlayBytes, 0, overlayBytes.size)
+            if (base == null || overlay == null) {
                 base?.recycle()
                 overlay?.recycle()
-            } else if (leatherBase != null) {
-                val bitmap = BitmapFactory.decodeByteArray(leatherBase, 0, leatherBase.size)
-                if (bitmap != null) {
-                    if (bedrock.putIfAbsent("textures/models/armor/leather_1.tga", encodeTga32(bitmap)) == null) copied++
-                    bitmap.recycle()
+                warnings += "Leather $part item texture could not be decoded; original PNG assets were retained."
+                continue
+            }
+            try {
+                if (base.width != overlay.width || base.height != overlay.height) {
+                    warnings += "Leather $part item base/overlay dimensions did not match; original PNG assets were retained."
+                    continue
                 }
-            } else warnings += "Leather armor overlay exists without leather_layer_1.png; leather_1.tga was not generated."
-            if (leatherLegs != null) {
-                val bitmap = BitmapFactory.decodeByteArray(leatherLegs, 0, leatherLegs.size)
-                if (bitmap != null) {
-                    if (bedrock.putIfAbsent("textures/models/armor/leather_2.tga", encodeTga32(bitmap)) == null) copied++
-                    bitmap.recycle()
+                val basePixels = IntArray(base.width * base.height)
+                val overlayPixels = IntArray(overlay.width * overlay.height)
+                base.getPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
+                overlay.getPixels(overlayPixels, 0, overlay.width, 0, 0, overlay.width, overlay.height)
+                val hasOverlay = overlayPixels.any { (it ushr 24) != 0 }
+                if (!hasOverlay) {
+                    // The reference pack leaves a fully transparent overlay pair
+                    // as PNGs (e.g. its leather chestplate overlay).
+                    continue
                 }
+                for (i in basePixels.indices) {
+                    val overlayPixel = overlayPixels[i]
+                    if ((overlayPixel ushr 24) != 0) {
+                        basePixels[i] = (3 shl 24) or (overlayPixel and 0x00ffffff)
+                    }
+                }
+                val merged = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
+                merged.setPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
+                val target = "textures/items/leather_${part}.tga"
+                if (bedrock.putIfAbsent(target, encodeTga32(merged)) == null) copied++
+                merged.recycle()
+                // The TGA replaces the two source PNG layers, as in the
+                // reference output. Keep the PNG pair only for empty overlays.
+                bedrock.remove("textures/items/$baseName")
+                bedrock.remove("textures/items/$overlayName")
+            } finally {
+                base.recycle()
+                overlay.recycle()
             }
         }
         return copied
