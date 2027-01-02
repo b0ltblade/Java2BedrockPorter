@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 43
-        versionName = "0.2.43" // Leather model overlay compositing and reference grass handling
+        versionName = "0.2.43" // Grass alpha-mask conversion and optional menu text fix
     }
     buildFeatures { compose = true }
     compileOptions {
