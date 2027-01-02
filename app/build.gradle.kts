@@ -12,8 +12,8 @@ android {
         applicationId = "com.mahi.java2bedrock"
         minSdk = 26
         targetSdk = 35
-        versionCode = 42
-        versionName = "0.2.42" // Leather model overlay compositing and reference grass handling
+        versionCode = 43
+        versionName = "0.2.43" // Leather model overlay compositing and reference grass handling
     }
     buildFeatures { compose = true }
     compileOptions {
