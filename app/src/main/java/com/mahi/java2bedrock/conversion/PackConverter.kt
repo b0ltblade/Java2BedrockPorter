@@ -3765,7 +3765,7 @@ object PackConverter {
 
             val keys = findUiDirectProperties(source, objectStart, objectEnd)
             for ((key, valueRange) in keys) {
-                val normalized = key.removePrefix("\\$")
+                val normalized = key.removePrefix("\$")
                 val isNamedTextColor = normalized == "text_color" ||
                     normalized == "label_color" ||
                     normalized.endsWith("_text_color") ||
