@@ -3732,7 +3732,7 @@ object PackConverter {
         var changedProperties = 0
         for (path in uiPaths) {
             val source = bedrock[path]?.toString(Charsets.UTF_8) ?: continue
-            val white = if (inventoryLayout == "java") "\"#FFFFFF\"" else "[1.0, 1.0, 1.0]"
+            val white = if (path.endsWith(".uidx", true)) "\"#FFFFFF\"" else "[1.0, 1.0, 1.0]"
             val result = recolorUiResourceText(source, white)
             if (result.second > 0) {
                 bedrock[path] = result.first.toByteArray(Charsets.UTF_8)
@@ -3901,9 +3901,7 @@ object PackConverter {
         if (from >= limit) return from
         if (source[from] == '"') return skipUiString(source, from).coerceAtMost(limit)
         if (source[from] == '{' || source[from] == '[') {
-            val opening = source[from]
-            val closing = if (opening == '{') '}' else ']'
-            var depth = 0
+            val closers = ArrayDeque<Char>()
             var i = from
             while (i < limit) {
                 when {
@@ -3916,11 +3914,14 @@ object PackConverter {
                         val next = source.indexOf("*/", i + 2)
                         i = if (next < 0) limit else next + 2
                     }
-                    source[i] == opening -> { depth++; i++ }
-                    source[i] == closing -> {
-                        depth--
-                        i++
-                        if (depth == 0) return i
+                    source[i] == '{' -> { closers.addLast('}'); i++ }
+                    source[i] == '[' -> { closers.addLast(']'); i++ }
+                    source[i] == '}' || source[i] == ']' -> {
+                        if (closers.isNotEmpty() && closers.last() == source[i]) {
+                            closers.removeLast()
+                            i++
+                            if (closers.isEmpty()) return i
+                        } else i++
                     }
                     else -> i++
                 }
