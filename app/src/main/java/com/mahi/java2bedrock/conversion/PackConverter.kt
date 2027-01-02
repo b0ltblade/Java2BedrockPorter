@@ -741,7 +741,7 @@ object PackConverter {
                 if (!entry.isDirectory) {
                     val path = safePath(entry.name)
                     if (path != null && path != "gui.png" &&
-                        (!menuAssetsOnly || path.startsWith("textures/ui/")) &&
+                        (!menuAssetsOnly || path.startsWith("textures/ui/") || path.contains("newgui/") || path.startsWith("newgui/")) &&
                         !path.substringAfterLast('/').equals("Thumbs.db", true) &&
                         !path.substringAfterLast('/').startsWith("._") &&
                         !path.startsWith("__MACOSX/")) {
@@ -3627,12 +3627,10 @@ object PackConverter {
                 it.startsWith("uidx/inventory_screens/") ||
                 it.startsWith("uidx/java_gui_sections/")
         }.forEach { (path, bytes) -> bedrock[path] = bytes }
-        archive.filterKeys {
-            it.startsWith("textures_uidx/uidx/highlight/") ||
-                it.startsWith("textures_uidx/uidx/icons/")
-        }.forEach { (path, bytes) ->
-            bedrock["textures/uidx/" + path.removePrefix("textures_uidx/uidx/")] = bytes
-        }
+        // Java UI definitions reference screen_background and menu textures as well
+        // as highlights/icons. Copy the complete uidx texture tree to avoid magenta
+        // missing-texture panels on every container screen.
+        copyPrefix("textures_uidx/uidx/", "textures/uidx/")
         copyPrefix("recipe_book/", "assets/uidx/textures/gui/container/recipe_book/")
         // Keep only common + inventory + Java GUI sections in the UI definition index.
         val originalDefs = archive["ui/_ui_defs.json"]?.toString(Charsets.UTF_8)
@@ -3703,28 +3701,7 @@ object PackConverter {
             }
             bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
         } else warnings += "Java layout resources archive is missing ui/_global_variables.json; container texture resolution variables may not be updated."
-        bedrock["LICENSE-Swim-Porter.txt"] = """MIT License
 
-Copyright (c) 2024 Swim Services
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-""".toByteArray(Charsets.UTF_8)
         if (sourceContainers.isEmpty()) warnings += "No Java container textures were found; bundled Java layout defaults were installed."
         return sourceContainers.size
     }
