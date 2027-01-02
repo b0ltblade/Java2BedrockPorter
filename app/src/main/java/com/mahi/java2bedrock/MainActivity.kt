@@ -242,7 +242,7 @@ class MainActivity : ComponentActivity() {
                                 Text("All processing is offline. ZIP extraction is limited to 256 MB and rejects unsafe archive paths.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             }
                         }
-                        Text("Java2Bedrock Porter · Development build 0.2.43", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
+                        Text("Java2Bedrock Porter · Development build 0.2.45", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall)
                     } else if (screen == "settings") {
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
