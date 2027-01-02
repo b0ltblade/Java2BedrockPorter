@@ -102,8 +102,10 @@ object PackConverter {
         var adaptiveContainerUiCount = 0
         var fallbackUiCount = 0
         if (inventoryLayout == "java") {
+            // Keep the regular support resources in Java mode too; omit only the
+            // Bedrock-specific ui/ definitions, then install the Java UI set.
+            portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings, excludeBedrockContainerUi = true)
             containerUiCount = convertJavaContainerUi(files, root, bedrock, warnings, javaLayoutResourcesZip)
-            portingUiCount = copyPortingStuff(portingStuffZip, bedrock, warnings, menuAssetsOnly = true)
         } else {
             containerUiCount = convertContainerUi(files, root, bedrock, warnings)
             applyContainerFamilyAliases(bedrock)
@@ -728,7 +730,7 @@ object PackConverter {
         return added
     }
 
-    private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>, menuAssetsOnly: Boolean = false): Int {
+    private fun copyPortingStuff(archiveBytes: ByteArray?, bedrock: MutableMap<String, ByteArray>, warnings: MutableSet<String>, excludeBedrockContainerUi: Boolean = false): Int {
         if (archiveBytes == null) {
             warnings += "Porting resources ZIP was not bundled; Bedrock UI definitions and support assets were not copied."
             return 0
@@ -741,7 +743,7 @@ object PackConverter {
                 if (!entry.isDirectory) {
                     val path = safePath(entry.name)
                     if (path != null && path != "gui.png" &&
-                        (!menuAssetsOnly || path.startsWith("textures/ui/") || path.contains("newgui/") || path.startsWith("newgui/")) &&
+                        !(excludeBedrockContainerUi && path.startsWith("ui/")) &&
                         !path.substringAfterLast('/').equals("Thumbs.db", true) &&
                         !path.substringAfterLast('/').startsWith("._") &&
                         !path.startsWith("__MACOSX/")) {
@@ -3612,39 +3614,14 @@ object PackConverter {
                 if (suffix.isNotEmpty()) bedrock[target + suffix] = bytes
             }
         }
-        // Only install Java inventory/container UI definitions. Main-menu and HUD
-        // definitions from the resource archive are deliberately excluded.
-        val allowedUiFiles = setOf(
-            "_global_variables.json", "_ui_defs.json", "anvil_screen.json",
-            "brewing_stand_screen.json", "chest_screen.json", "enchanting_screen.json",
-            "furnace_screen.json", "horse_screen.json", "inventory_screen.json",
-            "inventory_screen_pocket.json", "ui_common.json"
-        )
-        archive.filterKeys { it.startsWith("ui/") && it.removePrefix("ui/") in allowedUiFiles }
+        // Install the complete Java layout resource set. Its ui definitions and
+        // every uidx section (including HUD, main screens and widgets) are designed
+        // to work together, so do not cherry-pick or rewrite this resource tree.
+        archive.filterKeys { it.startsWith("ui/") || it.startsWith("uidx/") }
             .forEach { (path, bytes) -> bedrock[path] = bytes }
-        archive.filterKeys {
-            it.startsWith("uidx/common_sections/") ||
-                it.startsWith("uidx/inventory_screens/") ||
-                it.startsWith("uidx/java_gui_sections/")
-        }.forEach { (path, bytes) -> bedrock[path] = bytes }
-        // Java UI definitions reference screen_background and menu textures as well
-        // as highlights/icons. Copy the complete uidx texture tree to avoid magenta
-        // missing-texture panels on every container screen.
         copyPrefix("textures_uidx/uidx/", "textures/uidx/")
         copyPrefix("recipe_book/", "assets/uidx/textures/gui/container/recipe_book/")
-        // Keep only common + inventory + Java GUI sections in the UI definition index.
-        val originalDefs = archive["ui/_ui_defs.json"]?.toString(Charsets.UTF_8)
-        if (originalDefs != null) {
-            val required = Regex("\\\"(uidx/(?:common_sections|inventory_screens|java_gui_sections)/[^\\\"\\n]+\\.uidx)\\\"")
-                .findAll(originalDefs)
-                .map { it.groupValues[1] }
-                .filter { archive.containsKey(it) }
-                .distinct()
-                .toList()
-            val defs = "/* (c) CrisXolt. Don't use any code design without permission! */\n" + JSONObject().put("ui_defs", JSONArray(required)).toString(2)
-            bedrock["ui/_ui_defs.json"] = defs.toByteArray(Charsets.UTF_8)
-        }
-        // Install bundled Java-layout containers as fallbacks before source-pack textures.
+        // Install bundled Java-layout container backgrounds as fallbacks.
         copyPrefix("container/", "assets/minecraft/textures/gui/container/")
         for ((path, bytes) in sourceContainers) {
             val relative = path.removePrefix(sourcePrefix)
