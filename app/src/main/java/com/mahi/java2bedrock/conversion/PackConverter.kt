@@ -41,7 +41,7 @@ object PackConverter {
         val warnings: List<String>
     )
 
-    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null, fixMenuButtonText: Boolean = false): Result {
+    fun convert(input: InputStream, output: OutputStream, requestedName: String, guiBasePng: ByteArray? = null, portingStuffZip: ByteArray? = null, skySelection: String = "both", blockAnimationEnabled: Boolean = true, inventoryLayout: String = "bedrock", javaLayoutResourcesZip: ByteArray? = null, fixMenuButtonText: Boolean = false, bedrockUiTextGlobals: ByteArray? = null): Result {
         val files = linkedMapOf<String, ByteArray>()
         var total = 0L
         ZipInputStream(input).use { zip ->
@@ -122,7 +122,7 @@ object PackConverter {
         val hotbarLayerCount = if (inventoryLayout == "bedrock") ensureHotbarItemAboveSelection(bedrock, warnings) else 0
         val widgetUiCount = convertWidgetUiAssets(files, root, bedrock, warnings)
         val guiAtlasCount = convertGuiAtlas(files, root, bedrock, guiBasePng, warnings)
-        val uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarLayerCount + aliasedPackUiCount + adaptiveContainerUiCount
+        var uiAssetCount = containerUiCount + fallbackUiCount + portingUiCount + widgetUiCount + hotbarLayerCount + aliasedPackUiCount + adaptiveContainerUiCount
         if (files.containsKey("${root}pack.png")) bedrock["pack_icon.png"] = files.getValue("${root}pack.png")
 
         val fontCount = convertFonts(files, root, bedrock, warnings)
@@ -153,7 +153,7 @@ object PackConverter {
         }
 
         removeObsoleteJavaAssets(bedrock, inventoryLayout == "bedrock")
-        if (fixMenuButtonText) applyMenuButtonTextFix(bedrock, inventoryLayout, warnings)
+        if (fixMenuButtonText) uiAssetCount += applyMenuButtonTextFix(bedrock, inventoryLayout, warnings, bedrockUiTextGlobals)
         val packName = requestedName.ifBlank { "Converted Java Pack" }
         bedrock["manifest.json"] = createManifest(packName, sourceVersion, extractJavaDescription(meta), manifestSubpacks).toByteArray(Charsets.UTF_8)
         ZipOutputStream(output).use { out ->
@@ -264,6 +264,12 @@ object PackConverter {
      * terrain atlas overlay_color uses that alpha to tint only the grass pixels;
      * transparent dirt pixels retain the base RGB and remain untinted.
      */
+    /**
+     * Java splits grass-side into a base texture and a grayscale overlay.
+     * Composite the visible overlay pixels over the base using normal source-over
+     * alpha blending. Fully transparent overlay pixels are skipped by the blend,
+     * leaving the original dirt pixels underneath untouched.
+     */
     private fun applyGrassTextureCompatibility(
         bedrock: MutableMap<String, ByteArray>,
         warnings: MutableSet<String>
@@ -283,44 +289,29 @@ object PackConverter {
             warnings += "Could not decode grass_side.png or grass_side_overlay.png; original grass textures were retained."
             return 0
         }
+
         var overlay = overlayOriginal
         try {
             if (overlayOriginal.width != base.width || overlayOriginal.height != base.height) {
                 overlay = Bitmap.createScaledBitmap(overlayOriginal, base.width, base.height, false)
             }
-            val count = base.width * base.height
-            val basePixels = IntArray(count)
-            val overlayPixels = IntArray(count)
-            base.getPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
-            overlay.getPixels(overlayPixels, 0, base.width, 0, 0, base.width, base.height)
 
-            for (i in 0 until count) {
-                val b = basePixels[i]
-                val o = overlayPixels[i]
-                val oa = (o ushr 24) and 0xff
-                val inverse = 255 - oa
-                val br = (b ushr 16) and 0xff
-                val bg = (b ushr 8) and 0xff
-                val bb = b and 0xff
-                val or = (o ushr 16) and 0xff
-                val og = (o ushr 8) and 0xff
-                val ob = o and 0xff
-
-                // Composite the grayscale Java overlay over the original Java
-                // side texture, but retain overlay alpha as Bedrock's tint mask.
-                val r = (or * oa + br * inverse + 127) / 255
-                val g = (og * oa + bg * inverse + 127) / 255
-                val blue = (ob * oa + bb * inverse + 127) / 255
-                basePixels[i] = (oa shl 24) or (r shl 16) or (g shl 8) or blue
-            }
-
+            // Draw the base first, then draw the overlay with SRC_OVER. Pixels
+            // whose overlay alpha is zero contribute nothing at all, so they
+            // cannot erase the dirt texture. Visible grayscale pixels replace
+            // the matching grass region while the base remains underneath.
             val output = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
-            // Alpha zero is Bedrock's grass-side tint mask, not ordinary
-            // transparency. Preserve the dirt RGB beneath that mask. Android
-            // bitmaps are premultiplied by default, which would erase RGB under
-            // alpha zero, so disable premultiplication before writing pixels.
-            output.setPremultiplied(false)
-            output.setPixels(basePixels, 0, base.width, 0, 0, base.width, base.height)
+            val canvas = android.graphics.Canvas(output)
+            val paint = android.graphics.Paint().apply {
+                isAntiAlias = false
+                isFilterBitmap = false
+                isDither = false
+                alpha = 255
+                xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_OVER)
+            }
+            canvas.drawBitmap(base, 0f, 0f, paint)
+            canvas.drawBitmap(overlay, 0f, 0f, paint)
+            paint.xfermode = null
             bedrock[sidePath] = encodePng(output)
             output.recycle()
             return 1
@@ -3720,293 +3711,112 @@ object PackConverter {
      * text in-place rather than serializing JSON so UIDX copyright comments and
      * resource formatting are preserved.
      */
+    /**
+     * Fixes the actual global color variables used by each UI system.
+     *
+     * Bedrock's common button templates read light/dark button text colors from
+     * ui/_global_variables.json. The Bedrock support archive does not include
+     * that file, so the app supplies a small override file from its assets.
+     *
+     * The Java layout already includes ui/_global_variables.json and its UIDX
+     * button templates explicitly reference main_menu_button_default_color,
+     * main_menu_button_hover_color and main_menu_button_preesed_color. Copy the
+     * hover value into the real default variable there.
+     */
     private fun applyMenuButtonTextFix(
         bedrock: MutableMap<String, ByteArray>,
         inventoryLayout: String,
-        warnings: MutableSet<String>
-    ) {
-        val uiPaths = bedrock.keys.filter { path ->
-            if (inventoryLayout == "java") {
-                (path.startsWith("ui/") && path.endsWith(".json", true)) ||
-                    (path.startsWith("uidx/") && path.endsWith(".uidx", true))
+        warnings: MutableSet<String>,
+        bedrockUiTextGlobals: ByteArray?
+    ): Int {
+        val globalPath = "ui/_global_variables.json"
+        if (inventoryLayout == "java") {
+            val bytes = bedrock[globalPath] ?: run {
+                warnings += "Fix UI Text Color could not find ui/_global_variables.json in the Java layout resources."
+                return 0
+            }
+            val source = bytes.toString(Charsets.UTF_8)
+            val updated = copyUiPropertyValue(
+                source,
+                "\$main_menu_button_default_color",
+                "\$main_menu_button_hover_color"
+            )
+            if (updated == null) {
+                warnings += "Fix UI Text Color could not find both main_menu_button_default_color and main_menu_button_hover_color in the Java UI global variables."
+                return 0
+            }
+            if (updated != source) bedrock[globalPath] = updated.toByteArray(Charsets.UTF_8)
+            return 0
+        }
+
+        if (bedrockUiTextGlobals == null) {
+            warnings += "Fix UI Text Color could not load the bundled Bedrock ui/_global_variables.json overrides."
+            return 0
+        }
+        val overrides = bedrockUiTextGlobals.toString(Charsets.UTF_8)
+        val existing = bedrock[globalPath]
+        bedrock[globalPath] = if (existing == null) {
+            bedrockUiTextGlobals
+        } else {
+            mergeUiGlobalVariableOverrides(existing.toString(Charsets.UTF_8), overrides)
+                .toByteArray(Charsets.UTF_8)
+        }
+        return if (existing == null) 1 else 0
+    }
+
+    /**
+     * Copies one existing JSONC property's complete value to another property
+     * in the same root object. Comments and all unrelated UI definitions remain
+     * byte-for-byte unchanged.
+     */
+    private fun copyUiPropertyValue(source: String, targetKey: String, sourceKey: String): String? {
+        val root = findUiObjectRanges(source).maxByOrNull { it.second - it.first } ?: return null
+        val properties = findUiDirectProperties(source, root.first, root.second)
+        val target = properties.firstOrNull { it.first == targetKey }?.second ?: return null
+        val from = properties.firstOrNull { it.first == sourceKey }?.second ?: return null
+        val replacement = source.substring(from.first, from.last + 1)
+        val current = source.substring(target.first, target.last + 1)
+        if (replacement == current) return source
+        return StringBuilder(source).replace(target.first, target.last + 1, replacement).toString()
+    }
+
+    /**
+     * Merges the small Bedrock color override file into an existing JSONC global
+     * variables file without replacing unrelated variables or comments.
+     */
+    private fun mergeUiGlobalVariableOverrides(source: String, overrides: String): String {
+        val overrideObject = runCatching { JSONObject(overrides) }.getOrNull() ?: return source
+        val root = findUiObjectRanges(source).maxByOrNull { it.second - it.first } ?: return source
+        val existingProperties = findUiDirectProperties(source, root.first, root.second)
+        val patches = mutableListOf<Triple<Int, Int, String>>()
+        val additions = mutableListOf<String>()
+
+        val keys = overrideObject.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val value = overrideObject.get(key).toString()
+            val current = existingProperties.firstOrNull { it.first == key }?.second
+            if (current != null) {
+                patches += Triple(current.first, current.last + 1, value)
             } else {
-                path.startsWith("ui/") && path.endsWith(".json", true)
-            }
-        }
-        var changedFiles = 0
-        for (path in uiPaths) {
-            val source = bedrock[path]?.toString(Charsets.UTF_8) ?: continue
-            val result = copyHoveredPressedButtonTextColors(source)
-            if (result.second > 0) {
-                bedrock[path] = result.first.toByteArray(Charsets.UTF_8)
-                changedFiles++
-            }
-        }
-        if (changedFiles == 0) {
-            warnings += "Fix UI Text Color was enabled, but no matching default/hover/pressed button text-color states were found in the selected layout."
-        }
-    }
-
-    /**
-     * Bedrock buttons render separate controls for default, hover and pressed
-     * states. Copy the hover text-color values (or pressed values when no hover
-     * equivalent exists) into the matching default-state controls. This keeps
-     * the button's own chosen highlight color instead of forcing a new color.
-     */
-    private fun copyHoveredPressedButtonTextColors(source: String): Pair<String, Int> {
-        val objects = findUiObjectRanges(source)
-        val arrays = findUiArrayRanges(source)
-        val patches = mutableListOf<Triple<Int, Int, String>>()
-        var changed = 0
-
-        fun copyStateColors(states: List<Triple<String, String, IntRange>>) {
-            val defaults = states.filter { it.first == "default" }
-            val hovers = states.filter { it.first == "hover" }
-            val presseds = states.filter { it.first == "pressed" }
-            if (defaults.isEmpty() || (hovers.isEmpty() && presseds.isEmpty())) return
-
-            for ((_, suffix, defaultRange) in defaults) {
-                val hoverState = hovers.firstOrNull { it.second == suffix } ?: hovers.singleOrNull()
-                val pressedState = presseds.firstOrNull { it.second == suffix } ?: presseds.singleOrNull()
-                val defaultColors = findUiTextColorProperties(source, defaultRange, objects)
-                val hoverColors = hoverState?.let { findUiTextColorProperties(source, it.third, objects) }.orEmpty()
-                val pressedColors = pressedState?.let { findUiTextColorProperties(source, it.third, objects) }.orEmpty()
-
-                for ((key, valueRange, occurrence) in defaultColors) {
-                    val hoverValue = hoverColors.firstOrNull { it.first == key && it.third == occurrence }
-                        ?: hoverColors.firstOrNull { it.first == key }
-                    val pressedValue = pressedColors.firstOrNull { it.first == key && it.third == occurrence }
-                        ?: pressedColors.firstOrNull { it.first == key }
-                    val stateValue = hoverValue ?: pressedValue ?: continue
-                    val replacement = source.substring(stateValue.second.first, stateValue.second.last + 1)
-                    val current = source.substring(valueRange.first, valueRange.last + 1)
-                    if (current != replacement) {
-                        patches += Triple(valueRange.first, valueRange.last + 1, replacement)
-                        changed++
-                    }
-                }
+                additions += JSONObject.quote(key) + ": " + value
             }
         }
 
-        // Some UI files place all state properties in one object.
-        for ((parentStart, parentEnd) in objects) {
-            val states = findUiDirectProperties(source, parentStart, parentEnd).mapNotNull { (key, range) ->
-                val state = when {
-                    key == "default" || key.startsWith("default@") -> "default"
-                    key == "hover" || key.startsWith("hover@") -> "hover"
-                    key == "pressed" || key.startsWith("pressed@") -> "pressed"
-                    else -> null
-                } ?: return@mapNotNull null
-                Triple(state, key.substringAfter("@", ""), range)
-            }
-            if (states.isNotEmpty()) copyStateColors(states)
+        if (additions.isNotEmpty()) {
+            val insertAt = root.second - 1
+            val inner = source.substring(root.first + 1, insertAt)
+            val needsComma = inner.trim().isNotEmpty() && !inner.trimEnd().endsWith(",")
+            val prefix = (if (needsComma) "," else "") + "\n  " + additions.joinToString(",\n  ") + "\n"
+            patches += Triple(insertAt, insertAt, prefix)
         }
 
-        // Bedrock's common layout is an array of sibling objects:
-        // { "default@...": {...} }, { "hover@...": {...} }, { "pressed@...": {...} }.
-        // Pair those siblings inside each controls array rather than assuming
-        // all three state keys live in one object.
-        for ((parentStart, parentEnd) in objects) {
-            val controlsRange = findUiDirectProperties(source, parentStart, parentEnd)
-                .firstOrNull { it.first == "controls" }?.second ?: continue
-            if (controlsRange.isEmpty()) continue
-            val arrayStart = controlsRange.first
-            val arrayEnd = controlsRange.last + 1
-            val isControlsArray = arrays.any { it.first == arrayStart && it.second == arrayEnd }
-            if (!isControlsArray) continue
-
-            val directChildren = objects.filter { (childStart, childEnd) ->
-                childStart > arrayStart && childEnd < arrayEnd &&
-                    objects.none { (outerStart, outerEnd) ->
-                        outerStart >= arrayStart && outerStart < childStart &&
-                            outerEnd > childEnd && outerEnd <= arrayEnd
-                    } &&
-                    arrays.none { (nestedStart, nestedEnd) ->
-                        nestedStart > arrayStart && nestedStart < childStart &&
-                            nestedEnd > childEnd && nestedEnd < arrayEnd
-                    }
-            }
-            val states = directChildren.flatMap { (childStart, childEnd) ->
-                findUiDirectProperties(source, childStart, childEnd).mapNotNull { (key, range) ->
-                    val state = when {
-                        key == "default" || key.startsWith("default@") -> "default"
-                        key == "hover" || key.startsWith("hover@") -> "hover"
-                        key == "pressed" || key.startsWith("pressed@") -> "pressed"
-                        else -> null
-                    } ?: return@mapNotNull null
-                    Triple(state, key.substringAfter("@", ""), range)
-                }
-            }
-            if (states.isNotEmpty()) copyStateColors(states)
-        }
-
-        // Also handle controls that expose hover_color/pressed_color directly,
-        // and shared UI variables named *_default_text_color.
-        for ((objectStart, objectEnd) in objects) {
-            val properties = findUiDirectProperties(source, objectStart, objectEnd)
-            val type = properties.firstOrNull { it.first == "type" }
-                ?.let { readUiString(source, it.second.first, it.second.last + 1) }
-            val byNormalizedKey = properties.associateBy {
-                it.first.removePrefix("\$").substringBefore("|")
-            }
-
-            if (type == "label" || type == "text") {
-                val normalColor = byNormalizedKey["color"]?.second
-                val hoverColor = byNormalizedKey["hover_color"]?.second
-                val pressedColor = byNormalizedKey["pressed_color"]?.second
-                val stateColor = hoverColor ?: pressedColor
-                if (normalColor != null && stateColor != null) {
-                    val replacement = source.substring(stateColor.first, stateColor.last + 1)
-                    val current = source.substring(normalColor.first, normalColor.last + 1)
-                    if (current != replacement) {
-                        patches += Triple(normalColor.first, normalColor.last + 1, replacement)
-                        changed++
-                    }
-                }
-            }
-
-            for ((normalized, defaultProperty) in byNormalizedKey) {
-                if (!normalized.endsWith("_default_text_color") && normalized != "default_text_color") continue
-                val prefix = normalized.removeSuffix("default_text_color")
-                val hoverProperty = byNormalizedKey[prefix + "hover_text_color"]
-                val pressedProperty = byNormalizedKey[prefix + "pressed_text_color"]
-                val stateProperty = hoverProperty ?: pressedProperty ?: continue
-                val range = defaultProperty.second
-                val replacement = source.substring(stateProperty.second.first, stateProperty.second.last + 1)
-                val current = source.substring(range.first, range.last + 1)
-                if (current != replacement) {
-                    patches += Triple(range.first, range.last + 1, replacement)
-                    changed++
-                }
-            }
-        }
-
-        if (patches.isEmpty()) return source to 0
-        val updated = StringBuilder(source)
-        for ((patchStart, patchEnd, replacement) in patches.distinctBy { it.first to it.second }.sortedByDescending { it.first }) {
-            updated.replace(patchStart, patchEnd, replacement)
-        }
-        return updated.toString() to changed
-    }
-
-    private fun findUiArrayRanges(source: String): List<Pair<Int, Int>> {
-        val stack = ArrayDeque<Int>()
-        val ranges = mutableListOf<Pair<Int, Int>>()
-        var i = 0
-        while (i < source.length) {
-            when {
-                source[i] == '"' -> i = skipUiString(source, i)
-                source.startsWith("//", i) -> {
-                    val next = source.indexOf('\n', i + 2)
-                    i = if (next < 0) source.length else next + 1
-                }
-                source.startsWith("/*", i) -> {
-                    val next = source.indexOf("*/", i + 2)
-                    i = if (next < 0) source.length else next + 2
-                }
-                source[i] == '[' -> { stack.addLast(i); i++ }
-                source[i] == ']' -> {
-                    if (stack.isNotEmpty()) ranges += stack.removeLast() to (i + 1)
-                    i++
-                }
-                else -> i++
-            }
-        }
-        return ranges
-    }
-
-    /**
-     * Finds only actual label colors and named text/label color variables inside
-     * one button-state subtree. Image and panel tint properties are not touched.
-     */
-    private fun findUiTextColorProperties(
-        source: String,
-        stateRange: IntRange,
-        allObjects: List<Pair<Int, Int>>
-    ): List<Triple<String, IntRange, Int>> {
-        val stateEnd = stateRange.last + 1
-        val occurrences = mutableMapOf<String, Int>()
-        val result = mutableListOf<Triple<String, IntRange, Int>>()
-        val nestedObjects = allObjects.filter {
-            it.first >= stateRange.first && it.second <= stateEnd
-        }.sortedBy { it.first }
-
-        for ((objectStart, objectEnd) in nestedObjects) {
-            val properties = findUiDirectProperties(source, objectStart, objectEnd)
-            val type = properties.firstOrNull { it.first == "type" }
-                ?.let { readUiString(source, it.second.first, it.second.last + 1) }
-            for ((key, valueRange) in properties) {
-                val normalized = key.removePrefix("\$").substringBefore("|")
-                val namedTextColor = normalized == "text_color" ||
-                    normalized == "label_color" ||
-                    normalized.endsWith("_text_color") ||
-                    normalized.endsWith("_label_color")
-                val labelColor = (type == "label" || type == "text") &&
-                    (normalized == "color" || normalized == "locked_color")
-                if (!namedTextColor && !labelColor) continue
-                val occurrence = occurrences[normalized] ?: 0
-                occurrences[normalized] = occurrence + 1
-                result += Triple(normalized, valueRange, occurrence)
-            }
-        }
-        return result
-    }
-
-    /**
-     * JSONC/UIDX-aware text patcher. It identifies label/text controls by their
-     * own direct type property, updates their color and locked_color, and also
-     * updates explicitly named text_color/label_color properties and variables.
-     * Image and panel colors are intentionally left alone.
-     */
-    private fun recolorUiResourceText(source: String, whiteValue: String): Pair<String, Int> {
-        val objects = findUiObjectRanges(source)
-        val patches = mutableListOf<Triple<Int, Int, String>>()
-        var count = 0
-
-        for ((objectStart, objectEnd) in objects) {
-            val typeValue = findUiDirectProperty(source, objectStart, objectEnd, "type")
-                ?.let { readUiString(source, it.first, it.last + 1) }
-            val isTextControl = typeValue == "label" || typeValue == "text"
-
-            val keys = findUiDirectProperties(source, objectStart, objectEnd)
-            for ((key, valueRange) in keys) {
-                val normalized = key.removePrefix("\$").substringBefore("|")
-                val isNamedTextColor = normalized == "text_color" ||
-                    normalized == "label_color" ||
-                    normalized.endsWith("_text_color") ||
-                    normalized.endsWith("_label_color")
-                val isControlColor = isTextControl && (key == "color" || key == "locked_color")
-                if (isNamedTextColor || isControlColor) {
-                    val start = valueRange.first
-                    val endExclusive = valueRange.last + 1
-                    val current = source.substring(start, endExclusive)
-                    if (current != whiteValue) {
-                        patches += Triple(start, endExclusive, whiteValue)
-                        count++
-                    }
-                }
-            }
-
-            if (isTextControl && keys.none { it.first == "color" }) {
-                // A label without an explicit color inherits a theme variable;
-                // give it an explicit white value so inherited colors cannot win.
-                val insertion = objectStart + 1
-                val prefix = if (insertion < source.length && source[insertion] == '\n') {
-                    "\"color\": $whiteValue,\n"
-                } else {
-                    "\n\"color\": $whiteValue,"
-                }
-                patches += Triple(insertion, insertion, prefix)
-                count++
-            }
-        }
-
-        if (patches.isEmpty()) return source to 0
+        if (patches.isEmpty()) return source
         val updated = StringBuilder(source)
         for ((start, end, replacement) in patches.sortedByDescending { it.first }) {
             updated.replace(start, end, replacement)
         }
-        return updated.toString() to count
+        return updated.toString()
     }
 
     private fun findUiObjectRanges(source: String): List<Pair<Int, Int>> {
