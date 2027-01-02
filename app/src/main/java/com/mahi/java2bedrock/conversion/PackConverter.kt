@@ -3826,7 +3826,7 @@ object PackConverter {
             val type = properties.firstOrNull { it.first == "type" }
                 ?.let { readUiString(source, it.second.first, it.second.last + 1) }
             for ((key, valueRange) in properties) {
-                val normalized = key.removePrefix("\\$").substringBefore("|")
+                val normalized = key.removePrefix("\$").substringBefore("|")
                 val namedTextColor = normalized == "text_color" ||
                     normalized == "label_color" ||
                     normalized.endsWith("_text_color") ||
