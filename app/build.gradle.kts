@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 47
-        versionName = "0.2.47" // Match button default text to hover/pressed and preserve grass-side tint-mask RGB
+        versionName = "0.2.47" // Use UI global text colors and composite grass-side overlay over base
     }
     buildFeatures { compose = true }
     compileOptions {
