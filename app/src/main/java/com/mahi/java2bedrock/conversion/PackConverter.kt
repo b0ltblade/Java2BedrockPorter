@@ -3849,6 +3849,10 @@ object PackConverter {
             }
             val keyEnd = skipUiString(source, i)
             val key = readUiString(source, i, keyEnd)
+            if (key == null) {
+                i = keyEnd
+                continue
+            }
             var colon = skipUiTrivia(source, keyEnd)
             if (colon >= objectEnd || source[colon] != ':') {
                 i = keyEnd
