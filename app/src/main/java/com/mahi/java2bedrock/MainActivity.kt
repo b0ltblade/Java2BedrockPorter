@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
                                 val guiBase = assets.open("gui.png").use { it.readBytes() }
                                 val portingUi = assets.open("Porting_resources.zip").use { it.readBytes() }
                                 val javaLayoutResources = assets.open("java layout resources.zip").use { it.readBytes() }
-                                val bedrockUiTextGlobals = assets.open("bedrock_ui_text_globals.json").use { it.readBytes() }
+                                val bedrockUiTextGlobals = assets.open("ui/_global_variables.json").use { it.readBytes() }
                                 PackConverter.convert(source, destination, javaPackName, guiBase, portingUi, activeSkyChoice, blockAnimationEnabled, inventoryLayout, javaLayoutResources, fixMenuButtonText, bedrockUiTextGlobals)
                             } }
                         }
