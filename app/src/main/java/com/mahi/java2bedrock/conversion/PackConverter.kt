@@ -3692,101 +3692,125 @@ object PackConverter {
      * or ordinary labels. The Java layout has its own UIDX button templates;
      * the Bedrock layout uses the vanilla common_buttons JSON template.
      */
+    /**
+     * Recolors text controls throughout the active UI resource set.
+     * Java and Bedrock layouts are handled separately by selecting their own
+     * UI definition trees; image assets and non-text controls are untouched.
+     */
     private fun applyMenuButtonTextFix(
         bedrock: MutableMap<String, ByteArray>,
         inventoryLayout: String,
         warnings: MutableSet<String>
     ) {
-        if (inventoryLayout == "java") {
-            val path = "uidx/common_sections/ui_template_buttons.uidx"
-            val source = bedrock[path]?.toString(Charsets.UTF_8)
-            if (source == null) {
-                warnings += "Fix Menu Button Text was enabled, but the Java UI button template was not found."
-                return
+        val uiPaths = bedrock.keys.filter { path ->
+            if (inventoryLayout == "java") {
+                path.startsWith("ui/") || path.startsWith("uidx/")
+            } else {
+                path.startsWith("ui/") && path.endsWith(".json", true)
             }
-            var updated: String = source!!
-            val replacements = listOf(
-                "\"\$text_color\": \"\$main_menu_button_default_color" to "\"\$text_color\": \"#FFFFFF",
-                "\"\$text_color\": \"\$main_menu_button_hover_color" to "\"\$text_color\": \"#FFFFFF",
-                "\"\$text_color\": \"\$main_menu_button_preesed_color" to "\"\$text_color\": \"#FFFFFF",
-                "\"\$text_color\": \"\$main_menu_button_locked_color" to "\"\$text_color\": \"#FFFFFF"
-            )
-            var changed = 0
-            for ((old, new) in replacements) {
-                val count = updated.split(old).size - 1
-                if (count > 0) {
-                    updated = updated.replace(old, new)
-                    changed += count
+        }
+        var changedFiles = 0
+        var changedControls = 0
+
+        for (path in uiPaths) {
+            val bytes = bedrock[path] ?: continue
+            val source = bytes.toString(Charsets.UTF_8)
+            if (path.endsWith(".uidx", true)) {
+                // UIDX files use text_color for text controls. Replacing this
+                // property globally is safe: it does not affect texture colors.
+                val updated = Regex(
+                    "(\\\"(?:text_color|label_color)\\\"\\s*:\\s*)\\\"(?:\\\\.|[^\\\"])*\\\""
+                ).replace(source) { match ->
+                    if (match.value.endsWith("\\\"#FFFFFF\\\"")) match.value
+                    else {
+                        changedControls++
+                        match.groupValues[1] + "\\\"#FFFFFF\\\""
+                    }
+                }
+                if (updated != source) {
+                    bedrock[path] = updated.toByteArray(Charsets.UTF_8)
+                    changedFiles++
+                }
+                continue
+            }
+
+            val transformed = runCatching {
+                val root = JSONObject(source)
+                val count = recolorUiTextNodes(root)
+                if (count > 0) root.toString(2) to count else null
+            }.getOrNull()
+            if (transformed != null) {
+                bedrock[path] = transformed.first.toByteArray(Charsets.UTF_8)
+                changedFiles++
+                changedControls += transformed.second
+            } else {
+                // Some UI JSON variants contain comments or non-standard
+                // formatting. Keep them intact and still recolor explicit
+                // text_color properties without touching generic color fields.
+                val updated = Regex(
+                    "(\\\"(?:text_color|label_color)\\\"\\s*:\\s*)\\\"(?:\\\\.|[^\\\"])*\\\""
+                ).replace(source) { match ->
+                    if (match.value.endsWith("\\\"#FFFFFF\\\"")) match.value
+                    else {
+                        changedControls++
+                        match.groupValues[1] + "\\\"#FFFFFF\\\""
+                    }
+                }
+                if (updated != source) {
+                    bedrock[path] = updated.toByteArray(Charsets.UTF_8)
+                    changedFiles++
                 }
             }
-            if (changed == 0) warnings += "Fix Menu Button Text was enabled, but no Java menu-button text color variables matched the bundled UIDX template."
-            else bedrock[path] = updated.toByteArray(Charsets.UTF_8)
-        } else {
-            val defsPath = "ui/_ui_defs.json"
-            val source = bedrock[defsPath]?.toString(Charsets.UTF_8)
-            if (source == null) {
-                warnings += "Fix Menu Button Text was enabled, but ui/_ui_defs.json was not found."
-                return
-            }
-            val sourceText: String = source!!
-            val uiFile = "ui/menu_button_text_fix.json"
-            val pattern = Regex("(\\\"ui_defs\\\"\\s*:\\s*\\[)")
-            val match = pattern.find(sourceText)
-            if (match == null) {
-                warnings += "Fix Menu Button Text was enabled, but the UI definition index could not be updated."
-                return
-            }
-            val updatedDefs = if (sourceText.contains("\"$uiFile\"")) sourceText else {
-                sourceText.replaceRange(match.range.last + 1, match.range.last + 1, "\n    \"$uiFile\",")
-            }
-            val labelOverride = """{
-  "namespace": "common_buttons",
-  "new_ui_binding_button_label": {
-    "type": "label",
-    "layer": 2,
-    "text": "${'$'}button_text",
-    "color": "#FFFFFF",
-    "${'$'}font_type|default": "default",
-    "font_type": "${'$'}font_type",
-    "font_size": "${'$'}button_font_size",
-    "${'$'}button_font_scale_factor|default": 1.0,
-    "font_scale_factor": "${'$'}button_font_scale_factor",
-    "${'$'}button_font_size|default": "normal",
-    "${'$'}new_ui_label_offset|default": "${'$'}button_offset",
-    "offset": "${'$'}new_ui_label_offset",
-    "${'$'}anchor|default": "center",
-    "anchor_from": "${'$'}anchor",
-    "anchor_to": "${'$'}anchor",
-    "shadow": false,
-    "${'$'}button_text_size|default": [ "default", "default" ],
-    "size": "${'$'}button_text_size",
-    "${'$'}button_text_max_size|default": [ "100%", 10 ],
-    "max_size": "${'$'}button_text_max_size",
-    "${'$'}text_alignment|default": "center",
-    "text_alignment": "${'$'}text_alignment",
-    "${'$'}tts_section_header|default": "",
-    "tts_section_header": "${'$'}tts_section_header",
-    "${'$'}button_text_collection_details|default": "none",
-    "${'$'}button_text_collection_prefix|default": "",
-    "bindings": [
-      {
-        "binding_type": "${'$'}button_text_collection_details",
-        "binding_collection_name": "${'$'}button_text_grid_collection_name",
-        "binding_collection_prefix": "${'$'}button_text_collection_prefix"
-      },
-      {
-        "binding_type": "${'$'}button_text_binding_type",
-        "binding_condition": "${'$'}button_binding_condition",
-        "binding_collection_name": "${'$'}button_text_grid_collection_name",
-        "binding_name": "${'$'}button_text",
-        "binding_name_override": "${'$'}button_text"
-      }
-    ]
-  }
-}"""
-            bedrock[defsPath] = updatedDefs.toByteArray(Charsets.UTF_8)
-            bedrock[uiFile] = labelOverride.toByteArray(Charsets.UTF_8)
         }
+
+        if (changedFiles == 0) {
+            warnings += "Fix Menu Button Text was enabled, but no supported UI text color properties were found in the selected layout."
+        }
+    }
+
+    /** Walk Bedrock/Java UI JSON and set only text-control colors to white. */
+    private fun recolorUiTextNodes(value: Any?): Int {
+        var changed = 0
+        when (value) {
+            is JSONObject -> {
+                val type = value.optString("type", "").lowercase()
+                val hasText = value.has("text") || value.has("\$text") ||
+                    value.has("text_binding") || value.has("\$text_binding")
+                val isTextControl = type == "label" || type == "text" ||
+                    (type == "button" && hasText)
+
+                if (isTextControl) {
+                    if (value.has("color") && value.optString("color") != "#FFFFFF") {
+                        value.put("color", "#FFFFFF")
+                        changed++
+                    }
+                    if (value.has("text_color") && value.optString("text_color") != "#FFFFFF") {
+                        value.put("text_color", "#FFFFFF")
+                        changed++
+                    }
+                }
+
+                // Text color fields are unambiguous even in templates whose
+                // control type is inherited from a parent definition.
+                val keys = value.keys().asSequence().toList()
+                for (key in keys) {
+                    if (key == "text_color" || key == "label_color") {
+                        if (value.optString(key) != "#FFFFFF") {
+                            value.put(key, "#FFFFFF")
+                            changed++
+                        }
+                    } else {
+                        changed += recolorUiTextNodes(value.opt(key))
+                    }
+                }
+            }
+            is JSONArray -> {
+                for (index in 0 until value.length()) {
+                    changed += recolorUiTextNodes(value.opt(index))
+                }
+            }
+        }
+        return changed
     }
 
     private fun removeObsoleteJavaAssets(bedrock: MutableMap<String, ByteArray>, removeContainer: Boolean) {
