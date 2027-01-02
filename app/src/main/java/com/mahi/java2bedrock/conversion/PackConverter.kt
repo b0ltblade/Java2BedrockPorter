@@ -743,7 +743,13 @@ object PackConverter {
                 if (!entry.isDirectory) {
                     val path = safePath(entry.name)
                     if (path != null && path != "gui.png" &&
-                        !(excludeBedrockContainerUi && path.startsWith("ui/")) &&
+                        !(excludeBedrockContainerUi && (
+                            path.startsWith("ui/") ||
+                            path == "textures/gui/newgui/anvil-arrow.png" ||
+                            path == "textures/gui/newgui/anvil-plus.png" ||
+                            path.startsWith("textures/gui/newgui/beacon/") ||
+                            path.startsWith("textures/ui/recipe_book_")
+                        )) &&
                         !path.substringAfterLast('/').equals("Thumbs.db", true) &&
                         !path.substringAfterLast('/').startsWith("._") &&
                         !path.startsWith("__MACOSX/")) {
